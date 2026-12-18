@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#26335f"/>
+      <stop offset="1" stop-color="#ff8d4d"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#sky)"/>
+  <path d="M0 150 L50 100 L90 130 L140 80 L190 125 L256 95 L256 256 L0 256Z" fill="#3a2a3a" opacity=".8"/>
+  <rect y="150" width="256" height="106" fill="#3f5f28"/>
+  <path d="M40 210 C20 170 70 150 110 165 C150 180 160 140 200 150 C245 160 240 215 200 225 C160 235 70 245 40 210Z"
+        fill="none" stroke="#2e3034" stroke-width="20" stroke-linejoin="round"/>
+  <path d="M40 210 C20 170 70 150 110 165 C150 180 160 140 200 150 C245 160 240 215 200 225 C160 235 70 245 40 210Z"
+        fill="none" stroke="#e8e8e2" stroke-width="1.5" stroke-dasharray="6 6"/>
+  <g transform="translate(150 28)">
+    <rect x="0" y="0" width="4" height="70" fill="#ddd"/>
+    <g transform="translate(4 2)">
+      <rect width="60" height="40" fill="#f4f4f4"/>
+      <g fill="#111">
+        <rect x="0" y="0" width="10" height="10"/><rect x="20" y="0" width="10" height="10"/><rect x="40" y="0" width="10" height="10"/>
+        <rect x="10" y="10" width="10" height="10"/><rect x="30" y="10" width="10" height="10"/><rect x="50" y="10" width="10" height="10"/>
+        <rect x="0" y="20" width="10" height="10"/><rect x="20" y="20" width="10" height="10"/><rect x="40" y="20" width="10" height="10"/>
+        <rect x="10" y="30" width="10" height="10"/><rect x="30" y="30" width="10" height="10"/><rect x="50" y="30" width="10" height="10"/>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(70 168) rotate(-12)">
+    <rect x="-22" y="-9" width="44" height="18" rx="7" fill="#c8102e"/>
+    <rect x="-8" y="-7" width="16" height="14" rx="4" fill="#0b0f16"/>
+    <rect x="-24" y="-11" width="6" height="22" rx="2" fill="#1a1a1a"/>
+  </g>
+</svg>
