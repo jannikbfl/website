@@ -11,4 +11,4 @@ export const SUPABASE_URL = '';        // z. B. 'https://abcdefghijkl.supabase.c
 export const SUPABASE_ANON_KEY = '';   // "anon public" bzw. "publishable" Key aus Project Settings → API
 export const SUPABASE_TABLE = 'daily_circuit_times';
 
-export const RACE_LAPS = 3;
+export const RACE_LAPS = 1; // Anzahl Runden pro Rennen (bei 1 entfallen Rundenanzeige und Bestrunde)

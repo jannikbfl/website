@@ -12,6 +12,8 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--text); }
 #app, #app canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 .hidden { display: none !important; }
+body.single-lap .multi-lap { display: none !important; }
+body.single-lap .result { grid-template-columns: 1fr; }
 .dim { color: var(--dim); }
 .small { font-size: 12px; }
 .mono { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
