@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily Circuit – tägliches 3D-Rennspiel | biefel.de</title>
+  <meta name="description" content="Daily Circuit: Jeden Tag eine neue, prozedural erzeugte 3D-Rennstrecke – für alle Spieler weltweit gleich. Kostenlos im Browser, mit Tages-Bestenliste.">
+  <link rel="canonical" href="https://biefel.de/rennen/">
+  <meta property="og:title" content="Daily Circuit – jeden Tag eine neue Rennstrecke">
+  <meta property="og:description" content="Prozedurales 3D-Rennspiel im Browser mit täglicher Strecke und Bestenliste.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://biefel.de/rennen/">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8F%81%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="src/style.css">
+  <!-- three.js liegt selbst gehostet im Repo (kein CDN => keine IP-Übertragung an Dritte).
+       Alternativ per CDN: "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" -->
+  <script type="importmap">
+    { "imports": { "three": "../assets/vendor/three/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- HUD während des Rennens -->
+  <div id="hud" class="hidden">
+    <div class="hud-track panel">
+      <span id="hud-track-label">Daily</span>
+      <span class="dim" id="hud-track-theme"></span>
+    </div>
+    <div class="hud-times panel">
+      <div class="row big"><span class="lbl">Runde</span><span id="hud-lap">1/3</span></div>
+      <div class="row"><span class="lbl">Aktuell</span><span id="hud-laptime" class="mono">0:00.000</span></div>
+      <div class="row"><span class="lbl">Gesamt</span><span id="hud-total" class="mono">0:00.000</span></div>
+      <div class="row"><span class="lbl">Beste</span><span id="hud-best" class="mono">–</span></div>
+    </div>
+    <canvas id="minimap" width="360" height="360"></canvas>
+    <div class="speedo panel">
+      <div><span id="hud-speed" class="speed mono">0</span><span class="unit">km/h</span></div>
+      <div class="gear-row"><span class="dim">Gang</span> <span id="hud-gear">1</span></div>
+      <div class="rpm"><div id="hud-rpm"></div></div>
+    </div>
+    <div id="countdown"></div>
+    <div id="message"></div>
+  </div>
+
+  <!-- Werkzeugleiste -->
+  <div id="toolbar">
+    <button id="btn-camera" title="Kamera wechseln (C)">🎥</button>
+    <button id="btn-mute" title="Ton an/aus (M)">🔊</button>
+    <button id="btn-pause" title="Pause (Esc)" class="hidden">⏸</button>
+  </div>
+
+  <!-- Startbildschirm -->
+  <div id="menu" class="overlay">
+    <div class="menu-grid">
+      <section class="card">
+        <a class="back" href="../index.html#minigames">← biefel.de</a>
+        <h1>Daily Circuit</h1>
+        <p class="tagline">Jeden Tag eine neue Strecke – weltweit für alle gleich.</p>
+        <div class="trackinfo" id="menu-trackinfo"></div>
+        <div class="buttons">
+          <button class="primary" id="btn-daily">▶ Daily Track fahren</button>
+          <button id="btn-practice">🎲 Übungsstrecke (Zufall)</button>
+        </div>
+        <div class="colors">
+          <span class="dim">Lackierung</span>
+          <div id="color-swatches"></div>
+        </div>
+        <details class="help">
+          <summary>Steuerung</summary>
+          <ul>
+            <li><kbd>W</kbd>/<kbd>↑</kbd> Gas · <kbd>S</kbd>/<kbd>↓</kbd> Bremse &amp; Rückwärts</li>
+            <li><kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> Lenken · <kbd>Leertaste</kbd> Handbremse/Drift</li>
+            <li><kbd>C</kbd> Kamera · <kbd>R</kbd> zurück auf die Strecke · <kbd>M</kbd> Ton · <kbd>Esc</kbd> Pause</li>
+            <li>Gamepad wird ebenfalls unterstützt.</li>
+          </ul>
+        </details>
+      </section>
+      <section class="card board">
+        <h2>Bestenliste heute <span class="dim" id="board-date"></span></h2>
+        <ol id="menu-board" class="board-list"></ol>
+        <p class="dim small" id="menu-board-source"></p>
+      </section>
+    </div>
+  </div>
+
+  <!-- Pause -->
+  <div id="pause" class="overlay hidden">
+    <section class="card narrow">
+      <h2>Pause</h2>
+      <div class="buttons">
+        <button class="primary" id="btn-resume">Weiter</button>
+        <button id="btn-restart">Neustart</button>
+        <button id="btn-tomenu">Zum Menü</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Zieleinlauf -->
+  <div id="finish" class="overlay hidden">
+    <div class="menu-grid">
+      <section class="card">
+        <h1>Ziel! 🏁</h1>
+        <div class="result">
+          <div><span class="dim">Gesamtzeit</span><b id="fin-total" class="mono">0:00.000</b></div>
+          <div><span class="dim">Beste Runde</span><b id="fin-best" class="mono">0:00.000</b></div>
+        </div>
+        <ol id="fin-laps" class="laps mono"></ol>
+        <form id="fin-form" class="save">
+          <label for="fin-name" class="dim">Dein Name für die Tages-Bestenliste</label>
+          <div class="save-row">
+            <input id="fin-name" maxlength="16" autocomplete="nickname" placeholder="Nickname" required>
+            <button class="primary" type="submit" id="fin-save">Zeit speichern</button>
+          </div>
+          <p class="dim small" id="fin-status"></p>
+        </form>
+        <p class="dim small hidden" id="fin-practice-note">Übungsstrecke – Zeiten werden nicht gewertet. Die Bestenliste gibt es für den Daily Track.</p>
+        <div class="buttons">
+          <button id="btn-again">↻ Nochmal fahren <span class="dim">(Enter)</span></button>
+          <button id="btn-fin-menu">Zum Menü</button>
+        </div>
+      </section>
+      <section class="card board" id="fin-board-card">
+        <h2>Bestenliste <span class="dim" id="fin-board-date"></span></h2>
+        <ol id="fin-board" class="board-list"></ol>
+        <p class="dim small" id="fin-board-source"></p>
+      </section>
+    </div>
+  </div>
+
+  <div id="loading">Strecke wird gebaut…</div>
+  <noscript><p class="noscript">Für Daily Circuit wird JavaScript benötigt.</p></noscript>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

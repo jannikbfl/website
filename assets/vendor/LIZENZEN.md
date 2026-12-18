@@ -4,7 +4,7 @@ Diese Dateien liegen bewusst im eigenen Repository statt auf einem CDN.
 So wird beim Aufruf der Seite keine IP-Adresse an Dritte übertragen und es
 ist keine Einwilligung nach § 25 TDDDG nötig.
 
-Beide Bibliotheken stehen unter der MIT-Lizenz, die das Weiterverbreiten
+Alle Bibliotheken stehen unter der MIT-Lizenz, die das Weiterverbreiten
 ausdrücklich erlaubt, solange der Lizenz- und Urheberrechtshinweis erhalten
 bleibt.
 
@@ -35,3 +35,12 @@ setzt aber eine Node-Werkzeugkette voraus.
 
 Nach einem Update kurz prüfen, dass die Seiten weiterhin ohne externe
 Requests auskommen (Netzwerk-Tab der Entwicklerwerkzeuge).
+
+## three/three.module.min.js
+
+- three.js r187 (ES-Modul, mit esbuild zu einer Datei gebündelt und minifiziert)
+- Bezogen von: https://registry.npmjs.org/three/-/three-0.187.0.tgz (`build/three.module.js` + `build/three.core.js`)
+- Projekt: https://threejs.org
+- Lizenz: MIT, Copyright (c) 2010-2026 three.js authors
+- Lizenztext: liegt bei als `three/LICENSE`
+- Verwendet von: Daily Circuit (`/rennen/`)
