@@ -2,7 +2,11 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#05070c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Daily Circuit – tägliches 3D-Rennspiel | biefel.de</title>
   <meta name="description" content="Daily Circuit: Jeden Tag eine neue, prozedural erzeugte 3D-Rennstrecke – für alle Spieler weltweit gleich. Kostenlos im Browser, mit Tages-Bestenliste.">
   <link rel="canonical" href="https://biefel.de/rennen/">
@@ -43,11 +47,26 @@
     <div id="message"></div>
   </div>
 
+  <!-- Touch-Steuerung (nur auf Smartphones/Tablets sichtbar) -->
+  <div id="touch" class="hidden" aria-hidden="true">
+    <div class="t-pad" data-pad>
+      <div class="t-btn t-steer" data-side="left">◀</div>
+      <div class="t-btn t-steer" data-side="right">▶</div>
+    </div>
+    <div class="t-pedals">
+      <div class="t-btn t-drift" data-key="handbrake">DRIFT</div>
+      <div class="t-btn t-brake" data-key="down">BREMSE</div>
+      <div class="t-btn t-gas" data-key="up">GAS</div>
+    </div>
+  </div>
+
   <!-- Werkzeugleiste -->
   <div id="toolbar">
     <button id="btn-camera" title="Kamera wechseln (C)">🎥</button>
     <button id="btn-mute" title="Ton an/aus (M)">🔊</button>
+    <button id="btn-reset" title="Zurück auf die Strecke (R)" class="hidden">↺</button>
     <button id="btn-pause" title="Pause (Esc)" class="hidden">⏸</button>
+    <button id="btn-fullscreen" title="Vollbild" class="hidden">⛶</button>
   </div>
 
   <!-- Startbildschirm -->
@@ -62,13 +81,20 @@
           <button class="primary" id="btn-daily">▶ Daily Track fahren</button>
           <button id="btn-practice">🎲 Übungsstrecke (Zufall)</button>
         </div>
+        <label class="touch-only option"><input type="checkbox" id="opt-autogas"> Auto-Gas (das Auto beschleunigt von selbst)</label>
+        <p class="portrait-hint touch-only">📱 Tipp: Im Querformat siehst du mehr von der Strecke.</p>
         <div class="colors">
           <span class="dim">Lackierung</span>
           <div id="color-swatches"></div>
         </div>
         <details class="help">
           <summary>Steuerung</summary>
-          <ul>
+          <ul class="touch-only">
+            <li>Links: <b>◀ ▶</b> lenken (Finger darf zwischen beiden gleiten)</li>
+            <li>Rechts: <b>GAS</b>, <b>BREMSE</b> (hält = rückwärts), <b>DRIFT</b> = Handbremse</li>
+            <li>Oben: ↺ zurück auf die Strecke, ⏸ Pause, 🎥 Kamera</li>
+          </ul>
+          <ul class="desktop-only">
             <li><kbd>W</kbd>/<kbd>↑</kbd> Gas · <kbd>S</kbd>/<kbd>↓</kbd> Bremse &amp; Rückwärts</li>
             <li><kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> Lenken · <kbd>Leertaste</kbd> Handbremse/Drift</li>
             <li><kbd>C</kbd> Kamera · <kbd>R</kbd> zurück auf die Strecke · <kbd>M</kbd> Ton · <kbd>Esc</kbd> Pause</li>
@@ -116,7 +142,7 @@
         </form>
         <p class="dim small hidden" id="fin-practice-note">Übungsstrecke – Zeiten werden nicht gewertet. Die Bestenliste gibt es für den Daily Track.</p>
         <div class="buttons">
-          <button id="btn-again">↻ Nochmal fahren <span class="dim">(Enter)</span></button>
+          <button id="btn-again">↻ Nochmal fahren <span class="dim desktop-only">(Enter)</span></button>
           <button id="btn-fin-menu">Zum Menü</button>
         </div>
       </section>
