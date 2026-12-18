@@ -227,3 +227,48 @@ export function tireTexture() {
   }
   return toTexture(c);
 }
+
+/** Kachelbare Normal-Map für Wellen (Summe von Sinuswellen mit ganzzahligen Frequenzen). */
+export function waterNormalTexture() {
+  const S = 256;
+  const [c, ctx] = canvas(S, S);
+  const img = ctx.createImageData(S, S);
+  const rand = mulberry32(11);
+  const waves = [];
+  for (let i = 0; i < 14; i++) {
+    waves.push({ fx: Math.round((rand() - 0.5) * 16), fy: Math.round((rand() - 0.5) * 16) || 1, a: 0.4 + rand(), p: rand() * 6.28 });
+  }
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      let dx = 0, dy = 0;
+      for (const w of waves) {
+        const k = (w.fx * x + w.fy * y) / S * Math.PI * 2 + w.p;
+        const cs = Math.cos(k) * w.a / Math.hypot(w.fx, w.fy);
+        dx += cs * w.fx; dy += cs * w.fy;
+      }
+      const nx = -dx * 0.05, ny = -dy * 0.05, l = Math.hypot(nx, ny, 1);
+      const o = (y * S + x) * 4;
+      img.data[o] = (nx / l * 0.5 + 0.5) * 255;
+      img.data[o + 1] = (ny / l * 0.5 + 0.5) * 255;
+      img.data[o + 2] = (1 / l * 0.5 + 0.5) * 255;
+      img.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return toTexture(c, { srgb: false });
+}
+
+/** Erdboden für Sprunghügel: braun mit Steinchen und Reifenspuren. */
+export function dirtTexture(maxAnisotropy) {
+  const [c, ctx] = canvas(256, 256);
+  const rand = mulberry32(17);
+  ctx.fillStyle = '#7a5a3a';
+  ctx.fillRect(0, 0, 256, 256);
+  speckle(ctx, 256, 256, 5000, rand, ['#6b4d31', '#8a6a46', '#5e4329', '#9a7b55'], 2.2);
+  ctx.strokeStyle = 'rgba(40,28,18,0.35)';
+  ctx.lineWidth = 6;
+  for (const x of [80, 176]) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 256); ctx.stroke(); }
+  const t = toTexture(c);
+  t.anisotropy = maxAnisotropy;
+  return t;
+}

@@ -1,7 +1,27 @@
-// Lichtstimmung, Himmel, Boden, Berge und Bäume – alles prozedural.
+// Lichtstimmung, Himmel, Gelände, Fluss, Berge, Bäume und Felsen – alles prozedural.
 import * as THREE from 'three';
-import { BARRIER_OFFSET } from './track.js';
-import { grassTexture, barkTexture } from './textures.js';
+import { WORLD_SIZE, WATER_LEVEL } from './world.js';
+import { grassTexture, barkTexture, waterNormalTexture, dirtTexture } from './textures.js';
+
+const smoothstep = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Bodenfarben passend zur Lichtstimmung (Helligkeit vom Gras abgeleitet). */
+function makePalette(theme) {
+  const grass = new THREE.Color(theme.grass);
+  const hsl = {};
+  grass.getHSL(hsl);
+  const l = hsl.l;
+  return {
+    grass: grass.clone().multiplyScalar(1.25),
+    grassDry: grass.clone().offsetHSL(0.03, -0.05, 0.03).multiplyScalar(1.2),
+    rock: new THREE.Color().setHSL(0.09, 0.06, Math.min(0.6, l * 1.5 + 0.08)),
+    sand: new THREE.Color().setHSL(0.11, 0.32, Math.min(0.75, l * 2.2 + 0.12)),
+    mud: new THREE.Color().setHSL(0.1, 0.25, l * 0.7),
+  };
+}
 
 export const THEMES = {
   day: {
@@ -112,10 +132,14 @@ function skyMaterial(theme) {
 }
 
 export class Environment {
-  /** quality: { shadowMapSize, treeFactor } – auf Mobilgeräten reduziert. */
-  constructor(renderer, scene, track, theme, rng, quality = {}) {
-    this.quality = { shadowMapSize: 2048, treeFactor: 1, ...quality };
+  /**
+   * world: Gelände/Fluss/Strecke (world.js). quality: { shadowMapSize, terrainStep } – mobil gröber.
+   * Bäume und Felsen sind auf allen Geräten gleich (sie sind Hindernisse => Fairness).
+   */
+  constructor(renderer, scene, world, theme, rng, quality = {}) {
+    this.quality = { shadowMapSize: 2048, terrainStep: 6, ...quality };
     this.scene = scene;
+    this.world = world;
     this.theme = theme;
     this.group = new THREE.Group();
     scene.add(this.group);
@@ -129,7 +153,7 @@ export class Environment {
 
     // Himmel
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), skyMaterial(theme));
-    this.sky.scale.setScalar(2000);
+    this.sky.scale.setScalar(3000);
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -1;
     this.group.add(this.sky);
@@ -157,71 +181,209 @@ export class Environment {
     this.sun.shadow.normalBias = 0.03;
     this.group.add(this.sun, this.sun.target);
 
-    this.buildGround(track, theme, renderer);
-    this.buildMountains(track, theme, rng.fork('mountains'));
-    this.buildTrees(track, theme, rng.fork('trees'));
+    const aniso = renderer.capabilities.getMaxAnisotropy();
+    this.palette = makePalette(theme);
+    this.buildTerrain(world, aniso);
+    this.buildRamps(world, aniso);
+    this.buildWater(world, theme);
+    this.buildMountains(theme, rng.fork('mountains'));
+    this.buildTrees(world, theme, rng.fork('trees'));
+    this.buildRocks(world, rng.fork('rocks'));
   }
 
-  buildGround(track, theme, renderer) {
-    const size = 4000; // fein unterteilt: riesige Dreiecke erzeugen Tiefenfehler (Gras flimmert durch die Straße)
-    const tex = grassTexture(theme.grass, renderer.capabilities.getMaxAnisotropy());
-    tex.repeat.set(size / 14, size / 14);
+  /** Höhe für das Gelände-Mesh; außerhalb der Karte steigt das Land sanft zu Hügeln an. */
+  terrainHeight(x, z) {
+    const half = WORLD_SIZE / 2;
+    const out = Math.max(0, Math.abs(x) - half, Math.abs(z) - half);
+    let h = this.world.groundHeight(x, z);
+    if (out > 0) h += out * 0.11 + Math.sin(x / 170) * Math.cos(z / 210) * Math.min(1, out / 150) * 14;
+    return h;
+  }
+
+  buildTerrain(world, aniso) {
+    const half = WORLD_SIZE / 2;
+    const step = this.quality.terrainStep;
+    const inner = [];
+    for (let v = -half; v <= half + 1e-6; v += step) inner.push(v);
+    const outer = [2100, 1650, 1350, 1150, 1020, 950];
+    const axis = [...outer.map((v) => -v), ...inner, ...outer.slice().reverse()];
+    const n = axis.length;
+    const pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2);
+    const P = this.palette, c = new THREE.Color();
+    // Unter Sprunghügeln das grobe Gitter absenken – dort liegt ein feines eigenes Mesh.
+    const underRamp = (x, z) => world.ramps.some((r) => {
+      const u = (x - r.x) * r.dirX + (z - r.z) * r.dirZ, v = (x - r.x) * -r.dirZ + (z - r.z) * r.dirX;
+      return u > -40 && u < 2 && Math.abs(v) < 9;
+    });
+    let k = 0;
+    for (let j = 0; j < n; j++) {
+      const z = axis[j];
+      for (let i = 0; i < n; i++, k++) {
+        const x = axis[i];
+        let h = this.terrainHeight(x, z);
+        if (underRamp(x, z)) h -= 1.5;
+        pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
+        uv[k * 2] = x / 14; uv[k * 2 + 1] = z / 14;
+        // Farbe: Gras, Fels an steilen Hängen, Sand am Ufer, Schlamm im Flussbett
+        const [gx, gz] = world.gradient(x, z, 3);
+        const slope = Math.hypot(gx, gz);
+        const tone = 0.5 + 0.5 * Math.sin(x * 0.011 + Math.cos(z * 0.009) * 2.3) * Math.cos(z * 0.013 - x * 0.004);
+        c.copy(P.grass).lerp(P.grassDry, tone * 0.55);
+        c.lerp(P.rock, smoothstep(0.42, 0.75, slope));
+        const rd = world.riverDist.sample(x, z) - world.riverHalfW.sample(x, z);
+        if (rd < 7 && h < 2.2) c.lerp(P.sand, smoothstep(7, 2, rd) * smoothstep(2.2, 1.0, h));
+        if (h < -0.15) c.copy(P.mud);
+        if (Math.abs(x) > half || Math.abs(z) > half) c.lerp(P.grassDry, 0.3);
+        col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b;
+      }
+    }
+    const idx = new Uint32Array((n - 1) * (n - 1) * 6);
+    let t = 0;
+    for (let j = 0; j < n - 1; j++) {
+      for (let i = 0; i < n - 1; i++) {
+        const a = j * n + i, b = a + 1, d = a + n, e = d + 1;
+        idx[t++] = a; idx[t++] = d; idx[t++] = b;
+        idx[t++] = b; idx[t++] = d; idx[t++] = e;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeVertexNormals();
+    const tex = grassTexture('#d4d4d4', aniso);
     const mat = new THREE.MeshStandardMaterial({
-      map: tex, roughness: 0.95, metalness: 0,
+      map: tex, vertexColors: true, roughness: 0.95, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4,
     });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size, 100, 100), mat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(track.bounds.cx, 0, track.bounds.cz);
-    ground.receiveShadow = true;
-    this.group.add(ground);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
   }
 
-  buildMountains(track, theme, rng) {
-    const count = 34;
+  /** Feines Mesh für die Sprunghügel (das grobe Gelände würde die Kante verschmieren). */
+  buildRamps(world, aniso) {
+    if (!world.ramps.length) return;
+    const mat = new THREE.MeshStandardMaterial({ map: dirtTexture(aniso), roughness: 1, vertexColors: true });
+    for (const r of world.ramps) {
+      const us = [], vs = [];
+      for (let u = -42; u <= 3.01; u += 1) us.push(u);
+      for (let v = -12; v <= 12.01; v += 1) vs.push(v);
+      const nu = us.length, nv = vs.length;
+      const pos = new Float32Array(nu * nv * 3), uv = new Float32Array(nu * nv * 2), col = new Float32Array(nu * nv * 3);
+      const px = -r.dirZ, pz = r.dirX;
+      const c = new THREE.Color();
+      let k = 0;
+      for (let a = 0; a < nu; a++) {
+        for (let b = 0; b < nv; b++, k++) {
+          const x = r.x + r.dirX * us[a] + px * vs[b], z = r.z + r.dirZ * us[a] + pz * vs[b];
+          pos.set([x, world.groundHeight(x, z) + 0.03, z], k * 3);
+          uv.set([vs[b] / 6, us[a] / 6], k * 2);
+          // Ränder gehen in Gras über
+          const m = world.rampMask.sample(x, z);
+          c.copy(this.palette.grass).multiplyScalar(1.15).lerp(new THREE.Color(1, 1, 1), smoothstep(0.05, 0.6, m));
+          col.set([c.r, c.g, c.b], k * 3);
+        }
+      }
+      const idx = [];
+      for (let a = 0; a < nu - 1; a++) {
+        for (let b = 0; b < nv - 1; b++) {
+          const i0 = a * nv + b, i1 = i0 + 1, i2 = i0 + nv, i3 = i2 + 1;
+          idx.push(i0, i1, i2, i1, i3, i2);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      // Normalen müssen nach oben zeigen
+      if (geo.attributes.normal.getY(0) < 0) { geo.index.array.reverse(); geo.computeVertexNormals(); }
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+    }
+  }
+
+  /** Fluss als Band entlang der Flusslinie; die Normal-Map wandert mit der Strömung. */
+  buildWater(world, theme) {
+    const RS = world.river.samples;
+    const pos = [], uv = [];
+    for (const p of RS) {
+      const w = p.halfW + 14;
+      pos.push(p.x + p.nx * w, WATER_LEVEL, p.z + p.nz * w, p.x - p.nx * w, WATER_LEVEL, p.z - p.nz * w);
+      uv.push(0, p.s / 18, w * 2 / 18, p.s / 18);
+    }
+    const idx = [];
+    for (let i = 0; i < RS.length - 1; i++) {
+      const a = i * 2;
+      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    if (geo.attributes.normal.getY(0) < 0) { geo.index.array.reverse(); geo.computeVertexNormals(); }
+    this.waterNormal = waterNormalTexture();
+    const night = theme.key === 'night';
+    this.water = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      color: new THREE.Color(night ? '#0c1a26' : '#1d4f63').lerp(new THREE.Color(theme.skyHorizon), night ? 0.1 : 0.22),
+      roughness: 0.06, metalness: 0.2, normalMap: this.waterNormal, normalScale: new THREE.Vector2(0.35, 0.35),
+      transparent: true, opacity: 0.86, envMapIntensity: 1.2,
+    }));
+    this.water.receiveShadow = true;
+    this.water.renderOrder = 1;
+    this.group.add(this.water);
+  }
+
+  buildMountains(theme, rng) {
+    const count = 40;
     const geo = new THREE.ConeGeometry(1, 1, 7, 1);
     geo.translate(0, 0.5, 0);
     const mat = new THREE.MeshStandardMaterial({ color: theme.mountains, roughness: 1, flatShading: true });
     const mesh = new THREE.InstancedMesh(geo, mat, count);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-    const base = track.bounds.radius + 520;
     for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + rng.float(-0.08, 0.08);
-      const r = base + rng.float(0, 380);
-      p.set(track.bounds.cx + Math.cos(a) * r, -4, track.bounds.cz + Math.sin(a) * r);
+      const a = (i / count) * Math.PI * 2 + rng.float(-0.06, 0.06);
+      const r = 1750 + rng.float(0, 450);
+      p.set(Math.cos(a) * r, 40, Math.sin(a) * r);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng.float(0, Math.PI));
-      const h = rng.float(90, 260);
-      s.set(rng.float(160, 320), h, rng.float(160, 320));
+      const h = rng.float(160, 380);
+      s.set(rng.float(260, 480), h, rng.float(260, 480));
       mesh.setMatrixAt(i, m.compose(p, q, s));
       mesh.setColorAt(i, new THREE.Color(theme.mountains).offsetHSL(0, 0, rng.float(-0.04, 0.04)));
     }
+    mesh.frustumCulled = false;
     this.group.add(mesh);
   }
 
-  buildTrees(track, theme, rng) {
-    const minDist = BARRIER_OFFSET + 6;
-    const coarse = track.samples.filter((_, i) => i % 3 === 0);
-    const clearOf = (x, z, d) => {
-      const d2 = d * d;
-      for (const p of coarse) if ((p.x - x) ** 2 + (p.z - z) ** 2 < d2) return false;
-      return true;
-    };
+  buildTrees(world, theme, rng) {
+    const track = world.track;
+    const half = WORLD_SIZE / 2;
     const spots = [];
+    const tryAdd = (x, z) => { if (world.isFree(x, z)) spots.push([x, z]); };
     // Dicht an der Strecke (sichtbar beim Fahren)
-    for (let tries = 0; spots.length < 420 * this.quality.treeFactor && tries < 3000; tries++) {
+    for (let tries = 0; spots.length < 520 && tries < 4000; tries++) {
       const smp = track.sample(rng.int(0, track.count - 1));
       const side = rng.chance(0.5) ? 1 : -1;
-      const off = side * rng.float(minDist + 2, 140);
-      const x = smp.x + smp.nx * off + rng.float(-6, 6);
-      const z = smp.z + smp.nz * off + rng.float(-6, 6);
-      if (clearOf(x, z, minDist)) spots.push([x, z]);
+      const off = side * rng.float(24, 150);
+      tryAdd(smp.x + smp.nx * off + rng.float(-6, 6), smp.z + smp.nz * off + rng.float(-6, 6));
     }
-    // Verstreut in der Umgebung
-    const R = track.bounds.radius + 380;
-    for (let tries = 0; spots.length < 760 * this.quality.treeFactor && tries < 3000; tries++) {
-      const a = rng.float(0, Math.PI * 2), r = Math.sqrt(rng.next()) * R;
-      const x = track.bounds.cx + Math.cos(a) * r, z = track.bounds.cz + Math.sin(a) * r;
-      if (clearOf(x, z, minDist + 10)) spots.push([x, z]);
+    // Ufergehölz
+    const RS = world.river.samples;
+    for (let tries = 0; spots.length < 680 && tries < 2000; tries++) {
+      const p = RS[rng.int(0, RS.length - 1)];
+      const off = (rng.chance(0.5) ? 1 : -1) * (p.halfW + rng.float(7, 30));
+      tryAdd(p.x + p.nx * off, p.z + p.nz * off);
+    }
+    // Verstreute Wäldchen in der ganzen Landschaft
+    for (let tries = 0; spots.length < 1150 && tries < 5000; tries++) {
+      const cx = rng.float(-half, half), cz = rng.float(-half, half);
+      const cluster = rng.int(1, 6);
+      for (let c = 0; c < cluster; c++) tryAdd(cx + rng.float(-14, 14), cz + rng.float(-14, 14));
     }
 
     const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 1, 6);
@@ -232,39 +394,41 @@ export class Environment {
     const trunkMat = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 1 });
     const crownMat = new THREE.MeshStandardMaterial({ roughness: 0.85, flatShading: true });
 
-    const pines = spots.filter(() => rng.chance(0.55));
-    const leafy = spots.filter((s) => !pines.includes(s));
+    const isPine = spots.map((s) => rng.chance(world.groundHeight(s[0], s[1]) > 22 ? 0.85 : 0.5));
+    const pineCount = isPine.filter(Boolean).length;
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, spots.length);
-    const pineMesh = new THREE.InstancedMesh(pineGeo, crownMat, Math.max(1, pines.length));
-    const leafMesh = new THREE.InstancedMesh(leafGeo, crownMat, Math.max(1, leafy.length));
-    pineMesh.count = pines.length;
-    leafMesh.count = leafy.length;
+    const pineMesh = new THREE.InstancedMesh(pineGeo, crownMat, Math.max(1, pineCount));
+    const leafMesh = new THREE.InstancedMesh(leafGeo, crownMat, Math.max(1, spots.length - pineCount));
+    pineMesh.count = pineCount;
+    leafMesh.count = spots.length - pineCount;
 
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
     const color = new THREE.Color();
     let ti = 0, pi = 0, li = 0;
-    for (const spot of spots) {
-      const isPine = pines.includes(spot);
+    spots.forEach((spot, n) => {
+      const pine = isPine[n];
       const scale = rng.float(0.75, 1.45);
-      const trunkH = (isPine ? 2.2 : 3.2) * scale;
+      const trunkH = (pine ? 2.2 : 3.2) * scale;
+      const y = world.groundHeight(spot[0], spot[1]) - 0.3;
       q.setFromAxisAngle(up, rng.float(0, Math.PI * 2));
-      p.set(spot[0], 0, spot[1]);
+      p.set(spot[0], y, spot[1]);
       s.set(scale, trunkH, scale);
       trunks.setMatrixAt(ti++, m.compose(p, q, s));
       color.set(rng.pick(theme.trees)).offsetHSL(rng.float(-0.02, 0.02), 0, rng.float(-0.05, 0.05));
-      if (isPine) {
-        p.set(spot[0], trunkH * 0.7, spot[1]);
+      if (pine) {
+        p.set(spot[0], y + trunkH * 0.7, spot[1]);
         s.set(2.6 * scale, 8.5 * scale, 2.6 * scale);
         pineMesh.setMatrixAt(pi, m.compose(p, q, s));
         pineMesh.setColorAt(pi++, color);
       } else {
-        p.set(spot[0], trunkH + 1.7 * scale, spot[1]);
+        p.set(spot[0], y + trunkH + 1.7 * scale, spot[1]);
         s.set(3.1 * scale, 2.8 * scale, 3.1 * scale);
         leafMesh.setMatrixAt(li, m.compose(p, q, s));
         leafMesh.setColorAt(li++, color);
       }
-    }
+      world.addCollider({ type: 'circle', x: spot[0], z: spot[1], r: 0.4 * scale, top: y + trunkH + 3 * scale });
+    });
     for (const mesh of [trunks, pineMesh, leafMesh]) {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -273,9 +437,39 @@ export class Environment {
     }
   }
 
+  buildRocks(world, rng) {
+    const half = WORLD_SIZE / 2;
+    const spots = [];
+    for (let tries = 0; spots.length < 160 && tries < 6000; tries++) {
+      const x = rng.float(-half, half), z = rng.float(-half, half);
+      const [gx, gz] = world.gradient(x, z, 3);
+      const rd = world.riverDist.sample(x, z) - world.riverHalfW.sample(x, z);
+      // bevorzugt an Hängen und am Fluss
+      if (Math.hypot(gx, gz) < 0.3 && rd > 25 && !rng.chance(0.15)) continue;
+      if (world.isFree(x, z, 20)) spots.push([x, z]);
+    }
+    const geo = new THREE.IcosahedronGeometry(1, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: this.palette.rock.clone().multiplyScalar(1.1), roughness: 0.95, flatShading: true });
+    const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, spots.length));
+    mesh.count = spots.length;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    spots.forEach(([x, z], i) => {
+      const sc = rng.float(0.6, 2.6);
+      q.setFromEuler(new THREE.Euler(rng.float(0, 3), rng.float(0, 3), rng.float(0, 3)));
+      s.set(sc * rng.float(0.9, 1.5), sc * rng.float(0.6, 1.0), sc * rng.float(0.9, 1.4));
+      const y = world.groundHeight(x, z) + sc * 0.15;
+      mesh.setMatrixAt(i, m.compose(p.set(x, y, z), q, s));
+      if (sc > 0.9) world.addCollider({ type: 'circle', x, z, r: sc * 0.95, top: y + sc * 0.8 });
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    this.group.add(mesh);
+  }
+
   /** Schatten-Box und Himmel wandern mit dem Auto/der Kamera. */
-  update(focus, camera) {
+  update(focus, camera, dt = 0) {
     this.sky.position.copy(camera.position);
+    if (this.waterNormal) this.waterNormal.offset.y -= dt * 0.05;
     this.sun.target.position.copy(focus);
     this.sun.position.copy(focus).addScaledVector(this.sunDir, 220);
     this.sun.target.updateMatrixWorld();
@@ -287,7 +481,7 @@ export class Environment {
       if (o.geometry) o.geometry.dispose();
       if (o.material) {
         for (const mat of [].concat(o.material)) {
-          for (const k of ['map', 'roughnessMap']) if (mat[k]) mat[k].dispose();
+          for (const k of ['map', 'roughnessMap', 'normalMap']) if (mat[k]) mat[k].dispose();
           mat.dispose();
         }
       }

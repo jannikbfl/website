@@ -9,9 +9,11 @@
 //
 // Weitere Backends (z. B. Firebase Firestore) brauchen nur diese zwei Methoden –
 // der Spiel-Code spricht ausschließlich mit der Klasse `Leaderboard` unten.
-import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_TABLE, RACE_LAPS } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_TABLE } from './config.js';
 
-const LS_PREFIX = 'dc-leaderboard:';
+// v2: Strecke mit Gelände (Punkt-zu-Punkt) – Zeiten der alten Rundkurse sind nicht vergleichbar.
+const LS_PREFIX = 'dc-lb2:';
+const LEGACY_PREFIX = 'dc-leaderboard:';
 const KEEP_DAYS = 45;
 
 export function sanitizeName(raw) {
@@ -51,6 +53,7 @@ export class LocalStorageAdapter {
       const cutoff = new Date(Date.now() - KEEP_DAYS * 864e5).toISOString().slice(0, 10);
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
+        if (k?.startsWith(LEGACY_PREFIX)) { localStorage.removeItem(k); continue; }
         if (k?.startsWith(LS_PREFIX) && /^\d{4}-\d{2}-\d{2}$/.test(k.slice(LS_PREFIX.length))
           && k.slice(LS_PREFIX.length) < cutoff) localStorage.removeItem(k);
       }
@@ -121,7 +124,7 @@ export class Leaderboard {
     }
     const best = new Map();
     for (const r of rows) {
-      if (r.laps != null && r.laps !== RACE_LAPS) continue; // Zeiten mit anderer Rundenzahl nicht vergleichen
+      if (r.laps != null && r.laps !== 1) continue; // alte Mehrrunden-Zeiten nicht vergleichen
       const key = r.name.toLowerCase();
       if (!best.has(key) || best.get(key).timeMs > r.timeMs) best.set(key, r);
     }

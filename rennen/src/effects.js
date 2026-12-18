@@ -49,16 +49,16 @@ export class SkidMarks {
     const cur = { l: [p.x + sx, p.z + sz], r: [p.x - sx, p.z - sz] };
     if (prev && (p.x - prev.x) ** 2 + (p.z - prev.z) ** 2 > 0.04) {
       const i = this.cursor;
-      const y = 0.055;
-      this.pos.set([prev.l[0], y, prev.l[1], prev.r[0], y, prev.r[1], cur.l[0], y, cur.l[1], cur.r[0], y, cur.r[1]], i * 12);
+      const y = p.y + 0.055, py = prev.y;
+      this.pos.set([prev.l[0], py, prev.l[1], prev.r[0], py, prev.r[1], cur.l[0], y, cur.l[1], cur.r[0], y, cur.r[1]], i * 12);
       this.alpha.set([prev.a, prev.a, strength, strength], i * 4);
       this.cursor = (i + 1) % this.max;
       this.geo.attributes.position.needsUpdate = true;
       this.geo.attributes.alpha.needsUpdate = true;
-      Object.assign(cur, { x: p.x, z: p.z, a: Math.min(1, strength) });
+      Object.assign(cur, { x: p.x, z: p.z, y: p.y + 0.055, a: Math.min(1, strength) });
       this.last[wheel] = cur;
     } else if (!prev) {
-      this.last[wheel] = Object.assign(cur, { x: p.x, z: p.z, a: Math.min(1, strength) });
+      this.last[wheel] = Object.assign(cur, { x: p.x, z: p.z, y: p.y + 0.055, a: Math.min(1, strength) });
     }
   }
 
@@ -113,7 +113,7 @@ export class Smoke {
   emit(pos, vx, vz, amount) {
     const i = this.cursor;
     this.cursor = (i + 1) % this.max;
-    this.p.set([pos.x + (Math.random() - 0.5) * 0.3, 0.25, pos.z + (Math.random() - 0.5) * 0.3], i * 3);
+    this.p.set([pos.x + (Math.random() - 0.5) * 0.3, pos.y + 0.25, pos.z + (Math.random() - 0.5) * 0.3], i * 3);
     this.v.set([vx * 0.25 + (Math.random() - 0.5) * 1.5, 0.8 + Math.random() * 1.2, vz * 0.25 + (Math.random() - 0.5) * 1.5], i * 3);
     const life = 1.1 + Math.random() * 1.1;
     this.life[i] = life;
