@@ -165,6 +165,7 @@ export class CarModel {
     blob.position.y = 0.05;
     blob.renderOrder = 1;
     this.root.add(blob);
+    this.blob = blob;
 
     // Scheinwerfer-Lichtkegel (nur bei Dunkelheit aktiv)
     this.headlights = [];
@@ -186,8 +187,10 @@ export class CarModel {
 
   /** Überträgt den Physikzustand auf das Modell. */
   sync(state, dt) {
-    this.root.position.set(state.x, 0, state.z);
-    this.root.rotation.y = state.heading;
+    this.root.position.set(state.x, state.y ?? 0, state.z);
+    this.root.rotation.order = 'YXZ';
+    this.root.rotation.set(-(state.pitch || 0), state.heading, state.roll || 0);
+    this.blob.visible = !state.airborne;
     // Nicken bei Beschleunigung, Wanken in Kurven (weich gefiltert)
     const k = 1 - Math.exp(-dt * 8);
     this.body.rotation.x += (THREE.MathUtils.clamp(-state.accelLong * 0.0045, -0.05, 0.05) - this.body.rotation.x) * k;

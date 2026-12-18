@@ -87,15 +87,16 @@ export class EngineAudio {
     for (const { o, mul } of this.oscs) o.frequency.setTargetAtTime(base * mul, t, 0.03);
     this.engineFilter.frequency.setTargetAtTime(380 + throttle * 1400 + rpm * 0.12, t, 0.05);
     this.engineGain.gain.setTargetAtTime(active ? 0.16 + throttle * 0.16 : 0.07, t, 0.08);
-    const skid = active && surface !== 'grass' ? Math.min(1, Math.max(0, (slip - 2.5) / 6)) : 0;
+    const offroad = surface === 'grass' || surface === 'dirt';
+    const skid = active && (surface === 'asphalt' || surface === 'curb') ? Math.min(1, Math.max(0, (slip - 2.5) / 6)) : 0;
     this.skidGain.gain.setTargetAtTime(skid * 0.22, t, 0.05);
     this.skidFilter.frequency.setTargetAtTime(1500 + Math.min(speed, 50) * 12, t, 0.1);
     const roll = active ? Math.min(1, speed / 60) : 0;
-    this.windGain.gain.setTargetAtTime(roll * (surface === 'grass' ? 0.35 : 0.12), t, 0.1);
-    this.windFilter.frequency.setTargetAtTime(surface === 'grass' ? 900 : 380 + speed * 8, t, 0.1);
+    this.windGain.gain.setTargetAtTime(roll * (offroad ? 0.35 : surface === 'air' ? 0.2 : 0.12), t, 0.1);
+    this.windFilter.frequency.setTargetAtTime(offroad ? 900 : 380 + speed * 8, t, 0.1);
   }
 
-  /** Kurzer, dumpfer Schlag beim Leitplanken-Kontakt. */
+  /** Kurzer, dumpfer Schlag bei Aufprall oder harter Landung. */
   thump(strength) {
     if (!this.ctx || strength < 1.5) return;
     const ctx = this.ctx, t = ctx.currentTime;
@@ -111,6 +112,26 @@ export class EngineAudio {
     src.connect(f).connect(g).connect(this.master);
     src.start(t, Math.random());
     src.stop(t + 0.4);
+  }
+
+  /** Platscher beim Sturz ins Wasser: gefiltertes Rauschen mit fallender Tonhöhe. */
+  splash() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 0.8;
+    f.frequency.setValueAtTime(2200, t);
+    f.frequency.exponentialRampToValueAtTime(260, t + 0.9);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.8, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.1);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random());
+    src.stop(t + 1.2);
   }
 
   /** Countdown-Piepser: hoch = GO. */

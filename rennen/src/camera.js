@@ -12,14 +12,16 @@ export class CameraRig {
     this.baseFov = 62;
     this.aspect = 16 / 9;
     this._v = new THREE.Vector3();
+    this.ground = null;           // (x, z) => Geländehöhe; Kamera bleibt darüber
   }
 
   toggle() { this.mode = this.mode === 'chase' ? 'hood' : 'chase'; }
 
   snapBehind(st) {
     const fx = Math.sin(st.heading), fz = Math.cos(st.heading);
-    this.pos.set(st.x - fx * 8, 3.2, st.z - fz * 8);
-    this.look.set(st.x + fx * 4, 1, st.z + fz * 4);
+    const y = st.y || 0;
+    this.pos.set(st.x - fx * 8, y + 3.2, st.z - fz * 8);
+    this.look.set(st.x + fx * 4, y + 1, st.z + fz * 4);
   }
 
   addShake(amount) { this.shake = Math.min(1, this.shake + amount); }
@@ -28,9 +30,11 @@ export class CameraRig {
   orbit(st, dt) {
     this.orbitAngle += dt * 0.16;
     const a = st.heading + this.orbitAngle;
-    const target = this._v.set(st.x + Math.sin(a) * 9.5, 2.6 + Math.sin(this.orbitAngle * 0.7) * 0.6, st.z + Math.cos(a) * 9.5);
+    const y = st.y || 0;
+    const target = this._v.set(st.x + Math.sin(a) * 9.5, y + 2.6 + Math.sin(this.orbitAngle * 0.7) * 0.6, st.z + Math.cos(a) * 9.5);
     this.pos.lerp(target, 1 - Math.exp(-dt * 3));
-    this.look.set(st.x, 0.8, st.z);
+    if (this.ground) this.pos.y = Math.max(this.pos.y, this.ground(this.pos.x, this.pos.z) + 1.0);
+    this.look.set(st.x, y + 0.8, st.z);
     this.apply(62, dt);
   }
 
@@ -38,8 +42,9 @@ export class CameraRig {
     const speed = Math.hypot(st.vx, st.vz);
     const fx = Math.sin(st.heading), fz = Math.cos(st.heading);
     if (this.mode === 'hood') {
-      this.pos.set(st.x + fx * 0.95, 1.2 + st.bump, st.z + fz * 0.95);
-      this.look.set(st.x + fx * 20, 0.85, st.z + fz * 20);
+      const cp = Math.cos(st.pitch || 0), sp = Math.sin(st.pitch || 0);
+      this.pos.set(st.x + fx * 0.95 * cp, st.y + 1.2 + st.bump + 0.95 * sp, st.z + fz * 0.95 * cp);
+      this.look.set(st.x + fx * 20 * cp, st.y + 0.85 + 20 * sp, st.z + fz * 20 * cp);
       this.apply(74 + Math.min(10, speed * 0.14), dt, true);
       return;
     }
@@ -53,11 +58,13 @@ export class CameraRig {
     }
     const dist = 7.2 + Math.min(2.2, speed * 0.03);
     const height = 2.6 + Math.min(0.8, speed * 0.01);
-    const target = this._v.set(st.x - dx * dist, height, st.z - dz * dist);
+    const target = this._v.set(st.x - dx * dist, st.y + height, st.z - dz * dist);
     this.pos.lerp(target, 1 - Math.exp(-dt * 6.5));
-    this.pos.y += (height - this.pos.y) * (1 - Math.exp(-dt * 10));
+    // Höhe etwas träger nachführen (Sprünge wirken so größer), aber nie unter das Gelände
+    this.pos.y += (st.y + height - this.pos.y) * (1 - Math.exp(-dt * (st.airborne ? 4 : 10)));
+    if (this.ground) this.pos.y = Math.max(this.pos.y, this.ground(this.pos.x, this.pos.z) + 1.2);
     const lookAhead = 3.5 + Math.min(4, speed * 0.05);
-    this.look.lerp(this._v.set(st.x + fx * lookAhead, 1.05, st.z + fz * lookAhead), 1 - Math.exp(-dt * 12));
+    this.look.lerp(this._v.set(st.x + fx * lookAhead, st.y + 1.05, st.z + fz * lookAhead), 1 - Math.exp(-dt * 12));
     this.apply(this.baseFov + Math.min(16, speed * 0.24), dt);
   }
 

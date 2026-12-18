@@ -1,7 +1,8 @@
 // Daily Circuit – Einstiegspunkt: Szene, Spielablauf, HUD.
 import * as THREE from 'three';
 import { Random, makeTrackDescriptor, utcDateString } from './rng.js';
-import { generateTrack } from './track.js';
+import { World, WORLD_SIZE } from './world.js';
+import { ROAD_HALF_WIDTH, CURB_WIDTH } from './track.js';
 import { Environment, pickTheme } from './environment.js';
 import { TrackScene } from './trackScene.js';
 import { CarModel, CAR_COLORS } from './car.js';
@@ -12,22 +13,18 @@ import { Input } from './input.js';
 import { TouchControls, isTouchDevice } from './touch.js';
 import { EngineAudio } from './audio.js';
 import { createLeaderboard, sanitizeName } from './leaderboard.js';
-import { RACE_LAPS } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const PHYSICS_STEP = 1 / 120;
-const START_OFFSET = -12.5; // Startplatz hinter der Linie (m)
+const START_OFFSET = -12.5; // Startplatz hinter der Startlinie (m)
+const FINISH_GATE = ROAD_HALF_WIDTH + CURB_WIDTH + 2.5; // halbe Breite des Zieltors
 
 // ---------------------------------------------------------------- Renderer
 const MOBILE = isTouchDevice();
-if (RACE_LAPS === 1) {
-  document.body.classList.add('single-lap');
-  document.getElementById('hud-total-label').textContent = 'Zeit';
-  document.getElementById('fin-total-label').textContent = 'Rundenzeit';
-}
 if (MOBILE) document.body.classList.add('is-touch');
-// Mobilgeräte: geringere Pixeldichte, kleinere Schattenkarte, weniger Bäume => flüssige Bildrate.
-const QUALITY = MOBILE ? { shadowMapSize: 1024, treeFactor: 0.55 } : { shadowMapSize: 2048, treeFactor: 1 };
+// Mobilgeräte: geringere Pixeldichte, kleinere Schattenkarte, gröberes Gelände => flüssige Bildrate.
+// (Bäume und Felsen bleiben gleich – sie sind Hindernisse und sollen überall gleich stehen.)
+const QUALITY = MOBILE ? { shadowMapSize: 1024, terrainStep: 10 } : { shadowMapSize: 2048, terrainStep: 6 };
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 let pixelRatio = Math.min(window.devicePixelRatio || 1, MOBILE ? 1.5 : 2);
 renderer.setPixelRatio(pixelRatio);
@@ -58,16 +55,14 @@ const game = {
   pausedFrom: null,
   descriptor: null,
   track: null,
+  world: null,
   env: null,
   trackScene: null,
   physics: null,
   theme: null,
   time: 0,                // Rennzeit (s), nur während 'race'
-  lapStart: 0,
-  laps: [],
-  lap: 1,
-  passedHalf: false,      // Kontrollpunkte gegen Abkürzen/Rückwärtsfahren
-  passedThird: false,
+  maxJump: 0,             // weitester Sprung (m)
+  respawnT: 0,            // > 0: Auto ist ins Wasser gefallen und wird gleich zurückgesetzt
   countdownT: 0,
   finishT: 0,
   accumulator: 0,
@@ -85,18 +80,23 @@ function loadTrack(descriptor) {
   game.env?.dispose();
   game.trackScene?.dispose();
   const rng = new Random(descriptor.seed);
-  const track = generateTrack(rng.fork('layout'));
+  const world = new World(rng.fork('world'));
+  const track = world.track;
   const theme = pickTheme(rng.fork('theme'));
   game.descriptor = descriptor;
+  game.world = world;
   game.track = track;
   game.theme = theme;
-  game.env = new Environment(renderer, scene, track, theme, rng.fork('env'), QUALITY);
-  game.trackScene = new TrackScene(renderer, scene, track, theme, descriptor);
-  game.physics = new CarPhysics(track);
+  game.env = new Environment(renderer, scene, world, theme, rng.fork('env'), QUALITY);
+  game.trackScene = new TrackScene(renderer, scene, world, theme, descriptor);
+  game.physics = new CarPhysics(track, world);
   game.physics.curbMask = game.trackScene.curbMask;
+  rig.ground = (x, z) => world.groundHeight(x, z);
   car.setHeadlights(theme.headlights, theme.key === 'night' ? 140 : 70);
   smoke.material.uniforms.color.value.set(theme.key === 'night' ? 0x8a90a0 : 0xe4e4e4);
-  buildMinimap(track);
+  const fp = track.atDistance(track.finishS);
+  game.finishGate = { x: fp.x, z: fp.z, tx: fp.tx, tz: fp.tz, nx: fp.nx, nz: fp.nz };
+  buildMinimap(world);
   resetRace();
   updateTrackInfo();
   if (descriptor.mode === 'practice') {
@@ -107,12 +107,10 @@ function loadTrack(descriptor) {
 }
 
 function resetRace() {
-  game.physics.placeAt(START_OFFSET, 0);
+  game.physics.placeAt(game.track.startS + START_OFFSET, 0);
   game.time = 0;
-  game.lapStart = 0;
-  game.laps = [];
-  game.lap = 1;
-  game.passedHalf = game.passedThird = false;
+  game.maxJump = 0;
+  game.respawnT = 0;
   game.saved = false;
   game.accumulator = 0;
   skids.clear();
@@ -123,14 +121,15 @@ function resetRace() {
 }
 
 function updateTrackInfo() {
-  const d = game.descriptor, t = game.track, th = game.theme;
+  const d = game.descriptor, t = game.track, th = game.theme, w = game.world;
   $('menu-trackinfo').innerHTML = `
     <div><span class="k">${d.mode === 'daily' ? 'Daily Track' : 'Übungsstrecke'}</span><span class="v">${d.mode === 'daily' ? d.id : '#' + d.practiceNumber}</span></div>
     <div><span class="k">Track-ID</span><span class="v">${d.short}</span></div>
-    <div><span class="k">Länge</span><span class="v">${(t.length / 1000).toFixed(2)} km · ${RACE_LAPS === 1 ? '1 Runde' : RACE_LAPS + ' Runden'}</span></div>
+    <div><span class="k">Strecke</span><span class="v">${(t.raceLength / 1000).toFixed(2)} km · Start → Ziel</span></div>
     <div><span class="k">Stimmung</span><span class="v">${th.icon} ${th.name}</span></div>
-    <div><span class="k">Kurven</span><span class="v">${t.cornerCount}</span></div>
-    <div><span class="k">Engste Kurve</span><span class="v">r ≈ ${Math.round(t.minRadius)} m</span></div>`;
+    <div><span class="k">Kurven</span><span class="v">${t.cornerCount} · ${t.bridgeCount} ${t.bridgeCount === 1 ? 'Brücke' : 'Brücken'}</span></div>
+    <div><span class="k">Höhenunterschied</span><span class="v">${Math.round(t.heightRange)} m</span></div>
+    <div><span class="k">Sprunghügel</span><span class="v">${w.ramps.length ? '🚀 Abkürzung über den Fluss!' : 'heute keiner'}</span></div>`;
   $('hud-track-label').textContent = d.mode === 'daily' ? `DAILY ${d.id}` : `ÜBUNG #${d.practiceNumber}`;
   $('hud-track-theme').textContent = `${th.icon} ${th.name} · ${d.short}`;
   $('btn-daily').textContent = d.mode === 'daily' ? '▶ Daily Track fahren' : '📅 Zurück zum Daily Track';
@@ -139,12 +138,19 @@ function updateTrackInfo() {
 
 // ---------------------------------------------------------------- Minimap
 const minimap = { canvas: $('minimap'), base: null, map: null };
-function buildMinimap(track) {
-  const size = 360, pad = 26;
-  const b = track.bounds;
-  const scale = (size - pad * 2) / Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
+function buildMinimap(world) {
+  const size = 360, pad = 22;
+  const track = world.track;
+  // Ausschnitt: Strecke + etwas Rand (quadratisch)
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const p of track.samples) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+  }
+  const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
+  const span = Math.min(WORLD_SIZE, Math.max(maxX - minX, maxZ - minZ) + 80);
+  const scale = (size - pad * 2) / span;
   // Kartenansicht von oben; x nach links gespiegelt, damit "links" auch links bleibt.
-  const map = (x, z) => [size / 2 - (x - b.cx) * scale, size / 2 - (z - b.cz) * scale];
+  const map = (x, z) => [size / 2 - (x - cx) * scale, size / 2 - (z - cz) * scale];
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const ctx = c.getContext('2d');
@@ -152,21 +158,57 @@ function buildMinimap(track) {
   ctx.beginPath();
   ctx.roundRect(0, 0, size, size, 28);
   ctx.fill();
-  ctx.lineJoin = 'round';
-  const path = () => {
-    ctx.beginPath();
-    track.samples.forEach((p, i) => { const [x, y] = map(p.x, p.z); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-    ctx.closePath();
-  };
-  ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 16; path(); ctx.stroke();
-  ctx.strokeStyle = '#e9edf3'; ctx.lineWidth = 7; path(); ctx.stroke();
-  const s0 = track.samples[0];
-  const [sx, sy] = map(s0.x, s0.z);
   ctx.save();
-  ctx.translate(sx, sy);
-  ctx.rotate(Math.atan2(-s0.nz, -s0.nx));
-  ctx.fillStyle = '#f5b301';
-  ctx.fillRect(-12, -3, 24, 6);
+  ctx.clip();
+  ctx.lineJoin = ctx.lineCap = 'round';
+  const line = (pts) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => { const [x, y] = map(p.x, p.z); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  };
+  // Fluss
+  const RS = world.river.samples;
+  const avgHW = RS.reduce((a, p) => a + p.halfW, 0) / RS.length;
+  ctx.strokeStyle = 'rgba(70,150,230,0.75)';
+  ctx.lineWidth = Math.max(4, avgHW * 2 * scale);
+  line(RS); ctx.stroke();
+  // Strecke
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 15; line(track.samples); ctx.stroke();
+  ctx.strokeStyle = '#e9edf3'; ctx.lineWidth = 7; line(track.samples); ctx.stroke();
+  // Sprunghügel: Pfeil über den Fluss
+  for (const r of world.ramps) {
+    const [x0, y0] = map(r.x - r.dirX * 20, r.z - r.dirZ * 20);
+    const [x1, y1] = map(r.x + r.dirX * 38, r.z + r.dirZ * 38);
+    ctx.strokeStyle = '#ff8a1f'; ctx.lineWidth = 5; ctx.setLineDash([9, 7]);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    ctx.setLineDash([]);
+    const ang = Math.atan2(y1 - y0, x1 - x0);
+    ctx.fillStyle = '#ff8a1f';
+    ctx.beginPath();
+    ctx.moveTo(x1 + Math.cos(ang) * 8, y1 + Math.sin(ang) * 8);
+    ctx.lineTo(x1 + Math.cos(ang + 2.4) * 12, y1 + Math.sin(ang + 2.4) * 12);
+    ctx.lineTo(x1 + Math.cos(ang - 2.4) * 12, y1 + Math.sin(ang - 2.4) * 12);
+    ctx.fill();
+  }
+  // Start (grün) und Ziel (Schachbrett)
+  const mark = (s, color, checker) => {
+    const p = track.atDistance(s);
+    const [x, y] = map(p.x, p.z);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(-p.nz, -p.nx));
+    if (checker) {
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 2; j++) {
+        ctx.fillStyle = (i + j) % 2 ? '#111' : '#fff';
+        ctx.fillRect(-15 + i * 5, -5 + j * 5, 5, 5);
+      }
+    } else {
+      ctx.fillStyle = color;
+      ctx.fillRect(-14, -4, 28, 8);
+    }
+    ctx.restore();
+  };
+  mark(track.startS, '#3ddc84', false);
+  mark(track.finishS, null, true);
   ctx.restore();
   minimap.base = c;
   minimap.map = map;
@@ -280,6 +322,7 @@ function setRaceControls(on) {
 function resetCar() {
   if (game.state !== 'race') return;
   game.physics.resetToTrack();
+  game.respawnT = 0;
   rig.snapBehind(game.physics.state);
   skids.last = [null, null];
 }
@@ -288,12 +331,8 @@ function finishRace() {
   game.state = 'finished';
   setRaceControls(false);
   game.finishT = 0;
-  const total = game.time;
-  const best = Math.min(...game.laps);
-  $('fin-total').textContent = fmt(total);
-  $('fin-best').textContent = fmt(best);
-  $('fin-laps').innerHTML = game.laps
-    .map((l) => `<li class="${l === best ? 'best' : ''}">${fmt(l)}</li>`).join('');
+  $('fin-total').textContent = fmt(game.time);
+  $('fin-jump').textContent = game.maxJump >= 10 ? `${Math.round(game.maxJump)} m` : '–';
   const daily = game.descriptor.mode === 'daily';
   show('fin-form', daily);
   show('fin-practice-note', !daily);
@@ -381,7 +420,7 @@ $('fin-form').addEventListener('submit', async (e) => {
   $('fin-status').textContent = 'Speichere…';
   const timeMs = Math.round(game.time * 1000);
   const { entry, error } = await leaderboard.submit(game.descriptor.id, {
-    name, timeMs, bestLapMs: Math.round(Math.min(...game.laps) * 1000), laps: RACE_LAPS,
+    name, timeMs, bestLapMs: timeMs, laps: 1,
   });
   $('fin-status').textContent = error
     ? 'Online-Speichern fehlgeschlagen – Zeit wurde lokal gespeichert.'
@@ -425,52 +464,58 @@ function simulate(dt, controls) {
   game.accumulator += dt;
   while (game.accumulator >= PHYSICS_STEP) {
     game.accumulator -= PHYSICS_STEP;
-    const prevS = st.s;
-    const impact = ph.step(controls, PHYSICS_STEP);
+    const px = st.x, pz = st.z;
+    const impact = ph.step(game.respawnT > 0 ? idleInput : controls, PHYSICS_STEP);
     if (impact > 1.5) {
       audio.thump(impact);
       rig.addShake(Math.min(0.8, impact / 18));
     }
+    if (st.landing > 0 && st.jumpDistance > 12) onLanding(st);
+    if (st.inWater && game.respawnT <= 0 && game.state === 'race') {
+      game.respawnT = 1.1;
+      message('💦 Ins Wasser!', true, 1.4);
+      audio.splash();
+      for (let i = 0; i < 26; i++) smoke.emit(car.root.position, st.vx * 0.3, st.vz * 0.3, 1);
+    }
+    if (game.respawnT > 0) {
+      game.respawnT -= PHYSICS_STEP;
+      if (game.respawnT <= 0) resetCar();
+    }
     if (game.state === 'race') {
       const t0 = game.time;
       game.time += PHYSICS_STEP;
-      lapLogic(prevS, st.s, t0);
+      finishLogic(px, pz, st.x, st.z, t0);
       if (game.state !== 'race') break;
     }
   }
 }
 
-function lapLogic(prevS, s, t0) {
-  const L = game.track.length;
-  if (s > L * 0.3 && s < L * 0.45) game.passedThird = true;
-  if (game.passedThird && s > L * 0.6 && s < L * 0.75) game.passedHalf = true;
-  // Vorwärts über die Ziellinie (s springt von ~L auf ~0)
-  if (prevS > L * 0.85 && s < L * 0.15) {
-    if (game.passedThird && game.passedHalf) {
-      // Exakter Zeitpunkt des Überfahrens innerhalb des Physikschritts
-      const before = L - prevS, after = s;
-      const frac = before / Math.max(1e-6, before + after);
-      const tCross = t0 + frac * PHYSICS_STEP;
-      const lapTime = tCross - game.lapStart;
-      game.laps.push(lapTime);
-      game.lapStart = tCross;
-      game.passedThird = game.passedHalf = false;
-      if (game.laps.length >= RACE_LAPS) {
-        game.time = tCross;
-        finishRace();
-        return;
-      }
-      game.lap = game.laps.length + 1;
-      const best = Math.min(...game.laps);
-      message(game.lap === RACE_LAPS ? `Letzte Runde! · ${fmt(lapTime)}` : `Runde ${game.lap} · ${fmt(lapTime)}${lapTime === best && game.laps.length > 1 ? ' · Bestzeit!' : ''}`);
-    }
-  }
+function onLanding(st) {
+  const d = st.jumpDistance;
+  game.maxJump = Math.max(game.maxJump, d);
+  if (game.state !== 'race' || d < 15) return;
+  const shortcut = st.jumpFrom && st.s - st.jumpFrom.s > 120;
+  message(shortcut ? `🚀 Abkürzung! Sprung ${Math.round(d)} m` : `Sprung ${Math.round(d)} m`, false, 1.8);
+}
+
+/** Ziel: Überfahren der Ziellinie (Ebene quer zur Strecke) innerhalb des Zieltors. */
+function finishLogic(x0, z0, x1, z1, t0) {
+  const f = game.finishGate;
+  const d0 = (x0 - f.x) * f.tx + (z0 - f.z) * f.tz;
+  const d1 = (x1 - f.x) * f.tx + (z1 - f.z) * f.tz;
+  if (!(d0 < 0 && d1 >= 0)) return;
+  const frac = d0 / (d0 - d1);
+  const cx = x0 + (x1 - x0) * frac, cz = z0 + (z1 - z0) * frac;
+  if (Math.abs((cx - f.x) * f.nx + (cz - f.z) * f.nz) > FINISH_GATE) return;
+  game.time = t0 + frac * PHYSICS_STEP;
+  finishRace();
 }
 
 function updateEffects(dt) {
   const st = game.physics.state;
   const speed = Math.hypot(st.vx, st.vz);
-  const onTarmac = st.surface !== 'grass';
+  const onTarmac = st.surface === 'asphalt' || st.surface === 'curb';
+  const offroad = st.surface === 'grass' || st.surface === 'dirt';
   let strength = 0;
   if (onTarmac && speed > 3) {
     strength = Math.max(0, (st.slip - 2.2) / 5);
@@ -484,7 +529,7 @@ function updateEffects(dt) {
   if (strength > 0.3 && Math.random() < strength * dt * 60) {
     smoke.emit(Math.random() < 0.5 ? tmpA : tmpB, st.vx, st.vz, Math.min(1, strength));
   }
-  if (!onTarmac && speed > 8 && Math.random() < dt * 20) {
+  if (offroad && speed > 8 && Math.random() < dt * 20) {
     smoke.emit(Math.random() < 0.5 ? tmpA : tmpB, st.vx, st.vz, 0.35); // Staub auf der Wiese
   }
   smoke.update(dt);
@@ -496,11 +541,9 @@ function updateHud() {
   $('hud-speed').textContent = kmh;
   $('hud-gear').textContent = st.gear;
   $('hud-rpm').style.width = Math.min(100, (st.rpm / 7800) * 100).toFixed(1) + '%';
-  $('hud-lap').textContent = `${Math.min(game.lap, RACE_LAPS)}/${RACE_LAPS}`;
-  const lapT = game.state === 'race' ? game.time - game.lapStart : 0;
-  $('hud-laptime').textContent = fmt(lapT);
   $('hud-total').textContent = fmt(game.time);
-  $('hud-best').textContent = game.laps.length ? fmt(Math.min(...game.laps)) : '–';
+  const rest = Math.max(0, game.track.finishS - st.s);
+  $('hud-remaining').textContent = rest > 999 ? `${(rest / 1000).toFixed(2)} km` : `${Math.round(rest)} m`;
   drawMinimap();
 }
 
@@ -546,7 +589,6 @@ function updateCountdown(dt) {
   if (t >= 3 && game.state === 'countdown') {
     game.state = 'race';
     game.time = 0;
-    game.lapStart = 0;
   }
 }
 
@@ -576,7 +618,7 @@ function frame() {
     if (st.wrongWay) message('⚠ Falsche Richtung', true, 0.3);
   } else if (game.state === 'finished') {
     game.finishT += dt;
-    simulate(dt, { ...autopilot(), throttle: 0, brake: 0.35 });
+    simulate(dt, { ...autopilot(), throttle: 0, brake: 0.5 });
     if (game.finishT > 1.2 && $('finish').classList.contains('hidden')) {
       show('finish', true); show('hud', false); show('btn-pause', false);
     }
@@ -597,7 +639,7 @@ function frame() {
 
   if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) $('message').classList.remove('show'); }
 
-  game.env.update(car.root.position, camera);
+  game.env.update(car.root.position, camera, game.state === 'paused' ? 0 : dt);
   renderer.render(scene, camera);
 
   // Adaptive Auflösung: bei dauerhaft < ~50 FPS die Pixeldichte schrittweise senken.
@@ -641,9 +683,9 @@ window.dailyCircuit = {
   game, renderer, scene, camera,
   /** Spult das Rennen mit Autopilot im Zeitraffer vor (nur für Tests). */
   fastForward(seconds) {
-    if (game.state === 'countdown') { game.state = 'race'; game.countdownT = 4; game.time = 0; game.lapStart = 0; }
+    if (game.state === 'countdown') { game.state = 'race'; game.countdownT = 4; game.time = 0; }
     game.autopilot = true;
     for (let t = 0; t < seconds && game.state === 'race'; t += 1 / 60) simulate(1 / 60, autopilot());
-    return { state: game.state, laps: game.laps.slice(), time: game.time };
+    return { state: game.state, time: game.time, s: game.physics.state.s, maxJump: game.maxJump };
   },
 };
