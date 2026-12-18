@@ -9,6 +9,7 @@ import { CarPhysics } from './physics.js';
 import { SkidMarks, Smoke } from './effects.js';
 import { CameraRig } from './camera.js';
 import { Input } from './input.js';
+import { TouchControls, isTouchDevice } from './touch.js';
 import { EngineAudio } from './audio.js';
 import { createLeaderboard, sanitizeName } from './leaderboard.js';
 import { RACE_LAPS } from './config.js';
@@ -18,8 +19,12 @@ const PHYSICS_STEP = 1 / 120;
 const START_OFFSET = -12.5; // Startplatz hinter der Linie (m)
 
 // ---------------------------------------------------------------- Renderer
+const MOBILE = isTouchDevice();
+if (MOBILE) document.body.classList.add('is-touch');
+// Mobilgeräte: geringere Pixeldichte, kleinere Schattenkarte, weniger Bäume => flüssige Bildrate.
+const QUALITY = MOBILE ? { shadowMapSize: 1024, treeFactor: 0.55 } : { shadowMapSize: 2048, treeFactor: 1 };
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-let pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+let pixelRatio = Math.min(window.devicePixelRatio || 1, MOBILE ? 1.5 : 2);
 renderer.setPixelRatio(pixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -31,6 +36,8 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 4200);
 const rig = new CameraRig(camera);
 const input = new Input();
+const touch = new TouchControls(document.getElementById('touch'));
+input.touch = touch;
 const audio = new EngineAudio();
 const leaderboard = createLeaderboard();
 
@@ -78,7 +85,7 @@ function loadTrack(descriptor) {
   game.descriptor = descriptor;
   game.track = track;
   game.theme = theme;
-  game.env = new Environment(renderer, scene, track, theme, rng.fork('env'));
+  game.env = new Environment(renderer, scene, track, theme, rng.fork('env'), QUALITY);
   game.trackScene = new TrackScene(renderer, scene, track, theme, descriptor);
   game.physics = new CarPhysics(track);
   game.physics.curbMask = game.trackScene.curbMask;
@@ -226,6 +233,7 @@ function toMenu() {
   input.enabled = false;
   resetRace();
   show('menu', true); show('pause', false); show('finish', false); show('hud', false); show('btn-pause', false);
+  setRaceControls(false);
   refreshMenuBoard();
 }
 
@@ -237,6 +245,7 @@ function startCountdown() {
   game.lastCount = null;
   input.enabled = true;
   show('menu', false); show('pause', false); show('finish', false); show('hud', true); show('btn-pause', true);
+  setRaceControls(true);
   document.activeElement?.blur?.();
 }
 
@@ -245,6 +254,7 @@ function pause() {
   game.pausedFrom = game.state;
   game.state = 'paused';
   show('pause', true);
+  setRaceControls(false);
   audio.ctx?.suspend();
 }
 
@@ -252,11 +262,26 @@ function resume() {
   if (game.state !== 'paused') return;
   game.state = game.pausedFrom;
   show('pause', false);
+  setRaceControls(true);
   audio.unlock();
+}
+
+/** Touch-Pedale und Reset-Knopf nur während der Fahrt zeigen. */
+function setRaceControls(on) {
+  touch.setActive(on && document.body.classList.contains('is-touch'));
+  show('btn-reset', on);
+}
+
+function resetCar() {
+  if (game.state !== 'race') return;
+  game.physics.resetToTrack();
+  rig.snapBehind(game.physics.state);
+  skids.last = [null, null];
 }
 
 function finishRace() {
   game.state = 'finished';
+  setRaceControls(false);
   game.finishT = 0;
   const total = game.time;
   const best = Math.min(...game.laps);
@@ -293,6 +318,31 @@ $('btn-tomenu').addEventListener('click', toMenu);
 $('btn-again').addEventListener('click', startCountdown);
 $('btn-fin-menu').addEventListener('click', toMenu);
 $('btn-pause').addEventListener('click', pause);
+$('btn-reset').addEventListener('click', resetCar);
+const root = document.documentElement;
+if (root.requestFullscreen || root.webkitRequestFullscreen) {
+  show('btn-fullscreen', true);
+  $('btn-fullscreen').addEventListener('click', () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else {
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      Promise.resolve(req.call(root, { navigationUI: 'hide' }))
+        .then(() => screen.orientation?.lock?.('landscape').catch(() => {}))
+        .catch(() => {});
+    }
+  });
+}
+const autoGas = $('opt-autogas');
+autoGas.checked = touch.autoGas;
+autoGas.addEventListener('change', () => touch.setAutoGas(autoGas.checked));
+// Hybrid-Geräte (Laptop mit Touchscreen): Touch-Modus beim ersten Fingertipp einschalten.
+window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' && !document.body.classList.contains('is-touch')) {
+    document.body.classList.add('is-touch');
+    if (game.state === 'race' || game.state === 'countdown') setRaceControls(true);
+  }
+});
 $('btn-camera').addEventListener('click', () => rig.toggle());
 const muteBtn = $('btn-mute');
 const syncMute = () => { muteBtn.textContent = audio.muted ? '🔇' : '🔊'; };
@@ -341,10 +391,8 @@ input.on('press', (code, e) => {
   else if (code === 'KeyM') { audio.setMuted(!audio.muted); syncMute(); }
   else if (code === 'Escape' || code === 'KeyP') {
     if (game.state === 'paused') resume(); else pause();
-  } else if (code === 'KeyR' && game.state === 'race') {
-    game.physics.resetToTrack();
-    rig.snapBehind(game.physics.state);
-    skids.last = [null, null];
+  } else if (code === 'KeyR') {
+    resetCar();
   } else if (code === 'Enter') {
     if (game.state === 'finished') startCountdown();
     else if (game.state === 'menu') $('btn-daily').click();
@@ -565,6 +613,7 @@ function frame() {
 function onResize() {
   const w = window.innerWidth, h = window.innerHeight;
   camera.aspect = w / h;
+  rig.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
   smoke.setViewportHeight(h * renderer.getPixelRatio(), 70);

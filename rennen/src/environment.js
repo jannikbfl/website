@@ -112,7 +112,9 @@ function skyMaterial(theme) {
 }
 
 export class Environment {
-  constructor(renderer, scene, track, theme, rng) {
+  /** quality: { shadowMapSize, treeFactor } – auf Mobilgeräten reduziert. */
+  constructor(renderer, scene, track, theme, rng, quality = {}) {
+    this.quality = { shadowMapSize: 2048, treeFactor: 1, ...quality };
     this.scene = scene;
     this.theme = theme;
     this.group = new THREE.Group();
@@ -148,7 +150,7 @@ export class Environment {
     this.sunDir = sunDirection(theme);
     this.sun = new THREE.DirectionalLight(theme.sunColor, theme.sunIntensity);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
     const sc = this.sun.shadow.camera;
     sc.left = -70; sc.right = 70; sc.top = 70; sc.bottom = -70; sc.near = 1; sc.far = 500;
     this.sun.shadow.bias = -0.0004;
@@ -206,7 +208,7 @@ export class Environment {
     };
     const spots = [];
     // Dicht an der Strecke (sichtbar beim Fahren)
-    for (let tries = 0; spots.length < 420 && tries < 3000; tries++) {
+    for (let tries = 0; spots.length < 420 * this.quality.treeFactor && tries < 3000; tries++) {
       const smp = track.sample(rng.int(0, track.count - 1));
       const side = rng.chance(0.5) ? 1 : -1;
       const off = side * rng.float(minDist + 2, 140);
@@ -216,7 +218,7 @@ export class Environment {
     }
     // Verstreut in der Umgebung
     const R = track.bounds.radius + 380;
-    for (let tries = 0; spots.length < 760 && tries < 3000; tries++) {
+    for (let tries = 0; spots.length < 760 * this.quality.treeFactor && tries < 3000; tries++) {
       const a = rng.float(0, Math.PI * 2), r = Math.sqrt(rng.next()) * R;
       const x = track.bounds.cx + Math.cos(a) * r, z = track.bounds.cz + Math.sin(a) * r;
       if (clearOf(x, z, minDist + 10)) spots.push([x, z]);

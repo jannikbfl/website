@@ -1,4 +1,4 @@
-// Tastatur (WASD + Pfeile) mit weichem Lenken, plus optional Gamepad.
+// Tastatur (WASD + Pfeile) mit weichem Lenken, plus Gamepad und Touch.
 
 const KEYMAP = {
   KeyW: 'up', ArrowUp: 'up',
@@ -14,6 +14,7 @@ export class Input {
     this.steer = 0;
     this.listeners = {};
     this.enabled = true;
+    this.touch = null; // optional: TouchControls (siehe touch.js)
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return; // Namenseingabe nicht stören
       const k = KEYMAP[e.code];
@@ -45,6 +46,13 @@ export class Input {
       if (gp.buttons[7]?.value > 0.05) throttle = Math.max(throttle, gp.buttons[7].value);
       if (gp.buttons[6]?.value > 0.05) brake = Math.max(brake, gp.buttons[6].value);
       if (gp.buttons[0]?.pressed || gp.buttons[1]?.pressed) handbrake = true;
+    }
+    const t = this.touch?.read();
+    if (t) {
+      throttle = Math.max(throttle, t.throttle);
+      brake = Math.max(brake, t.brake);
+      if (t.steer) target = t.steer;
+      handbrake = handbrake || t.handbrake;
     }
     if (!this.enabled) { throttle = brake = 0; target = 0; handbrake = false; }
     // Tastaturlenkung weich ein-/ausblenden

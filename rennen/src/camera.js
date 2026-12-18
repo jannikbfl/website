@@ -10,6 +10,7 @@ export class CameraRig {
     this.orbitAngle = 0;
     this.shake = 0;
     this.baseFov = 62;
+    this.aspect = 16 / 9;
     this._v = new THREE.Vector3();
   }
 
@@ -70,6 +71,11 @@ export class CameraRig {
       this.shake = Math.max(0, this.shake - dt * 2.5);
     }
     cam.lookAt(this.look);
+    // Hochformat: vertikales FOV so vergrößern, dass seitlich genug Strecke sichtbar bleibt.
+    if (this.aspect < 1.3) {
+      const t = Math.tan(THREE.MathUtils.degToRad(fov) / 2) * (1.3 / this.aspect);
+      fov = Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(t)));
+    }
     const k = instantFov ? 1 : 1 - Math.exp(-dt * 3);
     const nf = cam.fov + (fov - cam.fov) * k;
     if (Math.abs(nf - cam.fov) > 0.01) { cam.fov = nf; cam.updateProjectionMatrix(); }

@@ -24,9 +24,22 @@ für alle Spieler weltweit identisch. Drei Runden auf Zeit, Tages-Bestenliste.
 | `src/effects.js` | Reifenspuren und Reifenrauch |
 | `src/camera.js` | Verfolgerkamera (Damping, FOV nach Tempo), Motorhauben-Kamera, Orbit |
 | `src/audio.js` | Motorsound, Quietschen, Aufprall, Countdown-Töne (Web Audio API) |
-| `src/input.js` | Tastatur + Gamepad |
+| `src/input.js` | Tastatur + Gamepad, kombiniert mit Touch |
+| `src/touch.js` | Touch-Steuerung für Smartphones/Tablets |
 | `src/leaderboard.js` | Bestenliste mit austauschbarem Adapter (localStorage / Supabase) |
 | `src/config.js` | **Hier** wird die Online-Bestenliste aktiviert |
+
+## Mobile Version
+
+Auf Geräten mit Touchscreen erscheinen während der Fahrt Bedienelemente: links ◀ ▶ zum Lenken (der Finger
+darf zwischen beiden gleiten), rechts GAS, BREMSE (gehalten = rückwärts) und DRIFT. In der Werkzeugleiste
+oben gibt es zusätzlich ↺ (zurück auf die Strecke), ⏸ (Pause) und ⛶ (Vollbild, wo der Browser es erlaubt;
+auf dem iPhone nicht). Im Menü lässt sich „Auto-Gas“ einschalten. Hoch- und Querformat funktionieren, im
+Hochformat wird das Sichtfeld automatisch verbreitert.
+
+Für eine flüssige Bildrate rendern Mobilgeräte mit höchstens 1,5-facher Pixeldichte, kleinerer
+Schattenkarte und etwa halb so vielen Bäumen; bei dauerhaft < 50 FPS sinkt die Auflösung weiter.
+Strecke und Lichtstimmung sind identisch zum Desktop – die Bestenliste bleibt also fair.
 
 ## Strecke & Fairness
 
