@@ -20,6 +20,11 @@ const START_OFFSET = -12.5; // Startplatz hinter der Linie (m)
 
 // ---------------------------------------------------------------- Renderer
 const MOBILE = isTouchDevice();
+if (RACE_LAPS === 1) {
+  document.body.classList.add('single-lap');
+  document.getElementById('hud-total-label').textContent = 'Zeit';
+  document.getElementById('fin-total-label').textContent = 'Rundenzeit';
+}
 if (MOBILE) document.body.classList.add('is-touch');
 // Mobilgeräte: geringere Pixeldichte, kleinere Schattenkarte, weniger Bäume => flüssige Bildrate.
 const QUALITY = MOBILE ? { shadowMapSize: 1024, treeFactor: 0.55 } : { shadowMapSize: 2048, treeFactor: 1 };
@@ -122,7 +127,7 @@ function updateTrackInfo() {
   $('menu-trackinfo').innerHTML = `
     <div><span class="k">${d.mode === 'daily' ? 'Daily Track' : 'Übungsstrecke'}</span><span class="v">${d.mode === 'daily' ? d.id : '#' + d.practiceNumber}</span></div>
     <div><span class="k">Track-ID</span><span class="v">${d.short}</span></div>
-    <div><span class="k">Länge</span><span class="v">${(t.length / 1000).toFixed(2)} km · ${RACE_LAPS} Runden</span></div>
+    <div><span class="k">Länge</span><span class="v">${(t.length / 1000).toFixed(2)} km · ${RACE_LAPS === 1 ? '1 Runde' : RACE_LAPS + ' Runden'}</span></div>
     <div><span class="k">Stimmung</span><span class="v">${th.icon} ${th.name}</span></div>
     <div><span class="k">Kurven</span><span class="v">${t.cornerCount}</span></div>
     <div><span class="k">Engste Kurve</span><span class="v">r ≈ ${Math.round(t.minRadius)} m</span></div>`;

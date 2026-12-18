@@ -1,7 +1,8 @@
 # Daily Circuit – tägliches 3D-Rennspiel
 
 Erreichbar unter **https://biefel.de/rennen/**. Jeden Tag (UTC) entsteht aus dem Datum eine neue Strecke –
-für alle Spieler weltweit identisch. Drei Runden auf Zeit, Tages-Bestenliste.
+für alle Spieler weltweit identisch. Eine Runde auf Zeit, Tages-Bestenliste. (Die Rundenzahl steht als
+`RACE_LAPS` in `src/config.js`; die Bestenliste vergleicht nur Zeiten mit gleicher Rundenzahl.)
 
 - Kein Build-Schritt, keine npm-Abhängigkeiten: reines ES-Modul-JavaScript, direkt von GitHub Pages ausgeliefert.
 - three.js r187 liegt selbst gehostet unter `assets/vendor/three/` (per Import-Map eingebunden, kein CDN →
@@ -68,9 +69,9 @@ create table public.daily_circuit_times (
   id          bigint generated always as identity primary key,
   track_id    text        not null check (track_id ~ '^\d{4}-\d{2}-\d{2}$'),
   name        text        not null check (char_length(name) between 1 and 16),
-  time_ms     integer     not null check (time_ms between 20000 and 3600000),
-  best_lap_ms integer     not null check (best_lap_ms > 5000 and best_lap_ms * 3 <= time_ms + 3000),
-  laps        smallint    not null default 3 check (laps = 3),
+  time_ms     integer     not null check (time_ms between 15000 and 3600000),
+  best_lap_ms integer     not null check (best_lap_ms > 5000 and best_lap_ms <= time_ms),
+  laps        smallint    not null default 1 check (laps = 1),  -- muss zu RACE_LAPS in config.js passen
   created_at  timestamptz not null default now()
 );
 

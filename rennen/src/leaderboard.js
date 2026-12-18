@@ -9,7 +9,7 @@
 //
 // Weitere Backends (z. B. Firebase Firestore) brauchen nur diese zwei Methoden –
 // der Spiel-Code spricht ausschließlich mit der Klasse `Leaderboard` unten.
-import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_TABLE } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_TABLE, RACE_LAPS } from './config.js';
 
 const LS_PREFIX = 'dc-leaderboard:';
 const KEEP_DAYS = 45;
@@ -121,6 +121,7 @@ export class Leaderboard {
     }
     const best = new Map();
     for (const r of rows) {
+      if (r.laps != null && r.laps !== RACE_LAPS) continue; // Zeiten mit anderer Rundenzahl nicht vergleichen
       const key = r.name.toLowerCase();
       if (!best.has(key) || best.get(key).timeMs > r.timeMs) best.set(key, r);
     }
