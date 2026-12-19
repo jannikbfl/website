@@ -146,9 +146,6 @@ export class TrackScene {
 
     // ---------- Laternen & Lichtkegel ----------
     this.buildLamps(track, theme);
-
-    // ---------- Sprunghügel: Fahnen & Hinweisschild ----------
-    this.buildRampMarkers(world);
   }
 
   addLine(p, tex) {
@@ -374,41 +371,6 @@ export class TrackScene {
     if (pools) pools.count = spots.length;
     for (const mesh of [poles, arms, heads]) { mesh.castShadow = true; mesh.computeBoundingSphere(); this.group.add(mesh); }
     if (pools) { pools.renderOrder = 2; pools.computeBoundingSphere(); this.group.add(pools); }
-  }
-
-  /** Fahnen an der Absprungkante und ein Hinweisschild am Abzweig. */
-  buildRampMarkers(world) {
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0xdddddd, metalness: 0.6, roughness: 0.4 });
-    const flagMat = new THREE.MeshStandardMaterial({ color: 0xff7a00, emissive: 0xff5a00, emissiveIntensity: 0.25, side: THREE.DoubleSide });
-    for (const r of world.ramps) {
-      const px = -r.dirZ, pz = r.dirX;
-      const yaw = Math.atan2(r.dirX, r.dirZ);
-      for (const side of [1, -1]) {
-        for (const u of [-1, -16]) {
-          const x = r.x + r.dirX * u + px * side * 8.6, z = r.z + r.dirZ * u + pz * side * 8.6;
-          const y = world.groundHeight(x, z);
-          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 5), poleMat);
-          pole.position.set(x, y + 2.5, z);
-          const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.0), flagMat);
-          flag.position.set(x + r.dirX * -0.8, y + 4.4, z + r.dirZ * -0.8);
-          flag.rotation.y = yaw + Math.PI / 2;
-          pole.castShadow = flag.castShadow = true;
-          this.group.add(pole, flag);
-          world.addCollider({ type: 'circle', x, z, r: 0.15, top: y + 5 });
-        }
-      }
-      // Schild am Anlauf: zeigt zur Straße zurück
-      const bx = r.x - r.dirX * 44, bz = r.z - r.dirZ * 44;
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.6),
-        new THREE.MeshStandardMaterial({ map: bannerTexture('⤴ SPRUNG', 'Abkürzung über den Fluss'), side: THREE.DoubleSide, roughness: 0.6 }));
-      const gy = world.groundHeight(bx + px * 9, bz + pz * 9);
-      sign.position.set(bx + px * 9, gy + 2.6, bz + pz * 9);
-      sign.rotation.y = yaw + Math.PI;
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.9, 0.15), poleMat);
-      post.position.set(bx + px * 9, gy + 0.95, bz + pz * 9);
-      this.group.add(sign, post);
-      world.addCollider({ type: 'circle', x: bx + px * 9, z: bz + pz * 9, r: 0.2, top: gy + 3.4 });
-    }
   }
 
   /** Startampel: n rote Lichter an, oder alle aus (go). */

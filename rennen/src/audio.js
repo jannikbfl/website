@@ -87,7 +87,7 @@ export class EngineAudio {
     for (const { o, mul } of this.oscs) o.frequency.setTargetAtTime(base * mul, t, 0.03);
     this.engineFilter.frequency.setTargetAtTime(380 + throttle * 1400 + rpm * 0.12, t, 0.05);
     this.engineGain.gain.setTargetAtTime(active ? 0.16 + throttle * 0.16 : 0.07, t, 0.08);
-    const offroad = surface === 'grass' || surface === 'dirt';
+    const offroad = surface === 'grass';
     const skid = active && (surface === 'asphalt' || surface === 'curb') ? Math.min(1, Math.max(0, (slip - 2.5) / 6)) : 0;
     this.skidGain.gain.setTargetAtTime(skid * 0.22, t, 0.05);
     this.skidFilter.frequency.setTargetAtTime(1500 + Math.min(speed, 50) * 12, t, 0.1);
