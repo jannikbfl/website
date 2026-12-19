@@ -2,8 +2,8 @@
 
 Erreichbar unter **https://biefel.de/rennen/**. Jeden Tag (UTC) entsteht aus dem Datum eine neue Strecke –
 für alle Spieler weltweit identisch: eine Landschaft mit Hügeln, Tälern und einem Fluss, durch die eine Straße
-von Start nach Ziel führt (kein Rundkurs). Wer will, verlässt die Straße – an manchen Tagen liegt am Ufer ein
-Sprunghügel, über den man den Fluss überspringen und eine Brückenschleife abkürzen kann. Tages-Bestenliste.
+von Start nach Ziel führt (kein Rundkurs). Wer will, verlässt die Straße – manchmal liegen Hügel, Deiche und
+Uferkanten zufällig so, dass man mit Schwung über den Fluss springen und abkürzen kann. Tages-Bestenliste.
 
 - Kein Build-Schritt, keine npm-Abhängigkeiten: reines ES-Modul-JavaScript, direkt von GitHub Pages ausgeliefert.
 - three.js r187 liegt selbst gehostet unter `assets/vendor/three/` (per Import-Map eingebunden, kein CDN →
@@ -18,9 +18,9 @@ Sprunghügel, über den man den Fluss überspringen und eine Brückenschleife ab
 | `index.html` | Seite, HUD, Menüs, Import-Map |
 | `src/main.js` | Spielablauf (Menü → Countdown → Rennen → Ziel), Ziellinie, Wasser-Reset, HUD, Minimap |
 | `src/rng.js` | Mulberry32-PRNG, String-Hash, Datum (UTC) → Seed |
-| `src/world.js` | Weltgenerator: Höhenfeld (Hügel/Täler), Fluss, Straßenführung mit Brücken, Sprunghügel, Hindernisse |
+| `src/world.js` | Weltgenerator: Höhenfeld (Hügel/Täler), Fluss, Straßenführung mit Brücken, Auen, Deiche, Bäume/Felsen |
 | `src/track.js` | Offene Catmull-Rom-Strecke mit Höhenprofil, Projektion aufs Band |
-| `src/trackScene.js` | Fahrbahn, Curbs, Brücken mit Geländer, Start- und Zielbogen, Tribünen, Laternen, Schanzen-Fahnen |
+| `src/trackScene.js` | Fahrbahn, Curbs, Brücken mit Geländer, Start- und Zielbogen, Tribünen, Laternen |
 | `src/environment.js` | Lichtstimmungen (Tag, Herbst, Sonnenuntergang, Nebel, Nacht), Himmel-Shader, Gelände, Wasser, Bäume, Felsen, Berge |
 | `src/car.js` | Prozedurales Automodell (Klarlack-Material, Scheinwerfer-Spotlights) |
 | `src/physics.js` | Arcade-Fahrphysik mit Drift, Hängen, Sprüngen/Landungen, Untergründen, Hindernissen, Brückengeländern |
@@ -48,19 +48,22 @@ Strecke, Hindernisse (Bäume, Felsen) und Physik sind identisch zum Desktop – 
 
 - Seed = Hash von `biefel-daily-circuit:YYYY-MM-DD` (UTC) → Mulberry32. Gleiches Datum ⇒ gleiche Strecke,
   gleiche Lichtstimmung, gleiche Deko.
-- Welt (1,8 × 1,8 km): Hügel aus Value-Noise, ein Fluss quer über die Karte mit ausgeschnittenem Tal. Die
+- Welt (1,8 × 1,8 km): Hügel aus Value-Noise, ein Fluss quer über die Karte mit Tal und unterschiedlich
+  breiter, flacher Aue, dazu zufällige Hügel, Uferkuppen und Deichstücke. Die
   Straße läuft offen von einem Kartenrand zum anderen und quert den Fluss 1–3-mal über Brücken. Der Generator
   verwirft Layouts mit zu engen Kurven (< 30 m Radius), zu nahen Streckenteilen, Straßen längs am Ufer oder
   schrägen Flussquerungen. Das Höhenprofil der Straße ist geglättet (max. 7 % Steigung, Dämme vor Brücken),
   das Gelände wird darunter eingeebnet.
-- Sprunghügel (an ca. 60 % der Tage): Die Straße führt dann am Ufer entlang zu einer Brücke und auf der
-  anderen Seite zurück. Wer in der Ecke geradeaus fährt, trifft auf eine Erdschanze und springt über den
-  Fluss – mit ~100 km/h klappt es, zu langsam landet man im Wasser und wird an der letzten Straßenstelle
-  zurückgesetzt (die Zeit läuft weiter).
-- Abseits der Straße: Wiese bremst (≈ 70 km/h Spitze), Bäume, Felsen, Laternen und Tribünen sind Hindernisse.
+- Abkürzungen sind nicht eingeplant: Es gibt keine gebauten Schanzen. Ob irgendwo eine Uferkuppe oder ein
+  Deich zufällig so liegt, dass man mit genug Tempo über den Fluss kommt und Zeit spart, entscheidet allein
+  der Zufall (per Physik-Simulation gemessen: an etwa jedem vierten Tag). Zu kurz gesprungen → Wasser,
+  Zurücksetzen an die letzte Straßenstelle (die Zeit läuft weiter). Gelingt es, zeigt das HUD „🚀 Abkürzung!“.
+- Beim Auf- und Abfahren der Straße folgt das Auto der Geländeneigung; kleine Kanten lösen keinen Sprung
+  mehr aus, nur echte Kuppen. Fast senkrechte Stufen wirken wie eine Wand.
+- Abseits der Straße: Wiese bremst (≈ 110 km/h Spitze, weniger Grip), Bäume, Felsen, Laternen und Tribünen sind Hindernisse.
   Leitplanken gibt es nur noch als Geländer auf Brücken.
-- Getestet für alle Tage eines Jahres: kein Fehlschlag, 1,6–2,5 km Strecke, bis 24 m Höhenunterschied,
-  Generierung < 0,7 s.
+- Getestet für alle Tage eines Jahres: kein Fehlschlag, 1,6–2,5 km Strecke, bis 30 m Höhenunterschied,
+  Generierung < 0,9 s.
 - Die Zeit stoppt beim Überfahren der Ziellinie innerhalb des Zieltors, interpoliert auf den exakten Moment
   (Physik: 120 Hz).
 - Übungsstrecken: Button „Übungsstrecke (Zufall)“ oder direkt `https://biefel.de/rennen/?seed=12345`.
@@ -148,8 +151,8 @@ python3 -m http.server 8000
 Dann <http://localhost:8000/rennen/> öffnen. Alternativen: `npx serve .` oder die VS-Code-Erweiterung
 „Live Server“. Nützlich zum Testen:
 
-- `http://localhost:8000/rennen/?seed=3` – Übungsstrecke Nr. 3 (Sonnenuntergang, mit Sprunghügel); auf der
-  Minimap zeigt ein orangefarbener Pfeil, wo die Schanze liegt.
+- `http://localhost:8000/rennen/?seed=1` – Übungsstrecke Nr. 1: Nach etwa 1,35 km lässt sich eine Flussschleife
+  per Sprung über das Ufer abkürzen (gut 3 s schneller).
 - Browser-Konsole: `dailyCircuit.fastForward(400)` lässt einen Autopiloten das laufende Rennen im
   Zeitraffer zu Ende fahren (praktisch, um Zieleinlauf und Bestenliste zu prüfen).
 - Lokale Bestenliste zurücksetzen: in den DevTools unter *Application → Local Storage* die Einträge

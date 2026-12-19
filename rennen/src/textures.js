@@ -257,18 +257,3 @@ export function waterNormalTexture() {
   ctx.putImageData(img, 0, 0);
   return toTexture(c, { srgb: false });
 }
-
-/** Erdboden für Sprunghügel: braun mit Steinchen und Reifenspuren. */
-export function dirtTexture(maxAnisotropy) {
-  const [c, ctx] = canvas(256, 256);
-  const rand = mulberry32(17);
-  ctx.fillStyle = '#7a5a3a';
-  ctx.fillRect(0, 0, 256, 256);
-  speckle(ctx, 256, 256, 5000, rand, ['#6b4d31', '#8a6a46', '#5e4329', '#9a7b55'], 2.2);
-  ctx.strokeStyle = 'rgba(40,28,18,0.35)';
-  ctx.lineWidth = 6;
-  for (const x of [80, 176]) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 256); ctx.stroke(); }
-  const t = toTexture(c);
-  t.anisotropy = maxAnisotropy;
-  return t;
-}

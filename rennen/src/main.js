@@ -121,15 +121,14 @@ function resetRace() {
 }
 
 function updateTrackInfo() {
-  const d = game.descriptor, t = game.track, th = game.theme, w = game.world;
+  const d = game.descriptor, t = game.track, th = game.theme;
   $('menu-trackinfo').innerHTML = `
     <div><span class="k">${d.mode === 'daily' ? 'Daily Track' : 'Übungsstrecke'}</span><span class="v">${d.mode === 'daily' ? d.id : '#' + d.practiceNumber}</span></div>
     <div><span class="k">Track-ID</span><span class="v">${d.short}</span></div>
     <div><span class="k">Strecke</span><span class="v">${(t.raceLength / 1000).toFixed(2)} km · Start → Ziel</span></div>
     <div><span class="k">Stimmung</span><span class="v">${th.icon} ${th.name}</span></div>
     <div><span class="k">Kurven</span><span class="v">${t.cornerCount} · ${t.bridgeCount} ${t.bridgeCount === 1 ? 'Brücke' : 'Brücken'}</span></div>
-    <div><span class="k">Höhenunterschied</span><span class="v">${Math.round(t.heightRange)} m</span></div>
-    <div><span class="k">Sprunghügel</span><span class="v">${w.ramps.length ? '🚀 Abkürzung über den Fluss!' : 'heute keiner'}</span></div>`;
+    <div><span class="k">Höhenunterschied</span><span class="v">${Math.round(t.heightRange)} m</span></div>`;
   $('hud-track-label').textContent = d.mode === 'daily' ? `DAILY ${d.id}` : `ÜBUNG #${d.practiceNumber}`;
   $('hud-track-theme').textContent = `${th.icon} ${th.name} · ${d.short}`;
   $('btn-daily').textContent = d.mode === 'daily' ? '▶ Daily Track fahren' : '📅 Zurück zum Daily Track';
@@ -174,21 +173,6 @@ function buildMinimap(world) {
   // Strecke
   ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 15; line(track.samples); ctx.stroke();
   ctx.strokeStyle = '#e9edf3'; ctx.lineWidth = 7; line(track.samples); ctx.stroke();
-  // Sprunghügel: Pfeil über den Fluss
-  for (const r of world.ramps) {
-    const [x0, y0] = map(r.x - r.dirX * 20, r.z - r.dirZ * 20);
-    const [x1, y1] = map(r.x + r.dirX * 38, r.z + r.dirZ * 38);
-    ctx.strokeStyle = '#ff8a1f'; ctx.lineWidth = 5; ctx.setLineDash([9, 7]);
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-    ctx.setLineDash([]);
-    const ang = Math.atan2(y1 - y0, x1 - x0);
-    ctx.fillStyle = '#ff8a1f';
-    ctx.beginPath();
-    ctx.moveTo(x1 + Math.cos(ang) * 8, y1 + Math.sin(ang) * 8);
-    ctx.lineTo(x1 + Math.cos(ang + 2.4) * 12, y1 + Math.sin(ang + 2.4) * 12);
-    ctx.lineTo(x1 + Math.cos(ang - 2.4) * 12, y1 + Math.sin(ang - 2.4) * 12);
-    ctx.fill();
-  }
   // Start (grün) und Ziel (Schachbrett)
   const mark = (s, color, checker) => {
     const p = track.atDistance(s);
@@ -464,13 +448,21 @@ function simulate(dt, controls) {
   game.accumulator += dt;
   while (game.accumulator >= PHYSICS_STEP) {
     game.accumulator -= PHYSICS_STEP;
-    const px = st.x, pz = st.z;
+    const px = st.x, pz = st.z, safeS = st.lastSafeS;
     const impact = ph.step(game.respawnT > 0 ? idleInput : controls, PHYSICS_STEP);
     if (impact > 1.5) {
       audio.thump(impact);
       rig.addShake(Math.min(0.8, impact / 18));
     }
     if (st.landing > 0 && st.jumpDistance > 12) onLanding(st);
+    if (st.airborne) game.jumpedOffRoad = true;
+    if (st.lastSafeS !== safeS) {
+      // Zurück auf der Straße: weit vorne wieder aufgesetzt → zufällige Abkürzung genommen
+      if (game.jumpedOffRoad && st.lastSafeS - safeS > 120 && game.state === 'race') {
+        message(`🚀 Abkürzung! ${Math.round(st.lastSafeS - safeS)} m Strecke gespart`, false, 2.2);
+      }
+      game.jumpedOffRoad = false;
+    }
     if (st.inWater && game.respawnT <= 0 && game.state === 'race') {
       game.respawnT = 1.1;
       message('💦 Ins Wasser!', true, 1.4);
@@ -494,8 +486,7 @@ function onLanding(st) {
   const d = st.jumpDistance;
   game.maxJump = Math.max(game.maxJump, d);
   if (game.state !== 'race' || d < 15) return;
-  const shortcut = st.jumpFrom && st.s - st.jumpFrom.s > 120;
-  message(shortcut ? `🚀 Abkürzung! Sprung ${Math.round(d)} m` : `Sprung ${Math.round(d)} m`, false, 1.8);
+  message(`Sprung ${Math.round(d)} m`, false, 1.8);
 }
 
 /** Ziel: Überfahren der Ziellinie (Ebene quer zur Strecke) innerhalb des Zieltors. */
@@ -515,7 +506,7 @@ function updateEffects(dt) {
   const st = game.physics.state;
   const speed = Math.hypot(st.vx, st.vz);
   const onTarmac = st.surface === 'asphalt' || st.surface === 'curb';
-  const offroad = st.surface === 'grass' || st.surface === 'dirt';
+  const offroad = st.surface === 'grass';
   let strength = 0;
   if (onTarmac && speed > 3) {
     strength = Math.max(0, (st.slip - 2.2) / 5);
@@ -613,7 +604,7 @@ function frame() {
   }
   if (game.state === 'race') {
     if (game.countdownT < 4) updateCountdown(dt);
-    controls = game.autopilot ? autopilot() : input.read(dt);
+    controls = game.driver ? game.driver() : game.autopilot ? autopilot() : input.read(dt);
     simulate(dt, controls);
     if (st.wrongWay) message('⚠ Falsche Richtung', true, 0.3);
   } else if (game.state === 'finished') {

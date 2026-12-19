@@ -5,7 +5,7 @@
 // Ist die Haftung erschöpft (zu schnell in der Kurve, Handbremse), rutscht das Auto => Drift.
 //
 // Vertikal: Das Auto folgt dem Boden, solange der Boden nicht schneller wegfällt, als die
-// Schwerkraft es nach unten zieht – sonst hebt es ab (Kuppe, Sprunghügel). Hänge beschleunigen
+// Schwerkraft es nach unten zieht – sonst hebt es ab (Kuppe, Uferkante). Hänge beschleunigen
 // bzw. bremsen. Auf Brücken begrenzen Geländer, sonst gibt es keine Leitplanken mehr.
 import { ROAD_HALF_WIDTH, CURB_WIDTH } from './track.js';
 import { WATER_LEVEL, WORLD_SIZE } from './world.js';
@@ -30,8 +30,7 @@ const SURFACES = {
   //            Haftung  Motor  Rollwiderstand  Luft/Boden (·v²)
   asphalt: { grip: 1, engine: 1, roll: 0.6, quad: 0.0011 },
   curb: { grip: 0.92, engine: 1, roll: 0.6, quad: 0.0011 },
-  dirt: { grip: 0.8, engine: 0.85, roll: 1.2, quad: 0.0035 },
-  grass: { grip: 0.55, engine: 0.5, roll: 2.5, quad: 0.009 },   // ≈ 70 km/h Spitze
+  grass: { grip: 0.55, engine: 0.6, roll: 1.6, quad: 0.0045 },  // ≈ 110 km/h Spitze
   water: { grip: 0.2, engine: 0.1, roll: 9, quad: 0.05 },
 };
 
@@ -97,7 +96,7 @@ export class CarPhysics {
     }
     const y = this.world.groundHeight(x, z);
     if (y < WATER_LEVEL - 0.3) return { y, road: false, surface: 'water' };
-    return { y, road: false, surface: this.world.rampMask.sample(x, z) > 0.3 ? 'dirt' : 'grass' };
+    return { y, road: false, surface: 'grass' };
   }
 
   /**
@@ -183,6 +182,7 @@ export class CarPhysics {
     st.vx = fx * newVf + sx * vl;
     st.vz = fz * newVf + sz * vl;
 
+    const prevX = st.x, prevZ = st.z, prevY = st.y;
     st.x += st.vx * dt;
     st.z += st.vz * dt;
 
@@ -198,10 +198,35 @@ export class CarPhysics {
     st.lateral = pr.lateral;
 
     // --- Vertikal ---
-    const g = this.ground(st.x, st.z, pr);
-    const prevGround = st.groundY;
+    let g = this.ground(st.x, st.z, pr);
+    // Fast senkrechte Stufe vor dem Auto (Damm, Uferkante von unten): das ist eine Wand,
+    // keine Rampe – zurück auf die alte Position und abprallen.
+    const moved = Math.hypot(st.x - prevX, st.z - prevZ);
+    const rise = g.y - Math.max(prevY, st.y);
+    if (rise > 0.35 && rise > moved * 1.2) {
+      const [wx, wz] = g.road ? [st.x - prevX, st.z - prevZ] : this.world.gradient(st.x, st.z, 1);
+      const wl = Math.hypot(wx, wz) || 1;
+      st.x = prevX; st.z = prevZ;
+      this.bounce(wx / wl, wz / wl, null, 0.2);
+      pr = this.track.project(st.x, st.z, pr.index);
+      st.trackIndex = pr.index; st.s = pr.s; st.lateral = pr.lateral;
+      g = this.ground(st.x, st.z, pr);
+    }
     st.groundY = g.y;
-    const groundVy = Math.max(-40, Math.min(40, (g.y - prevGround) / dt));
+    // Vertikalgeschwindigkeit des Bodens unter dem Auto aus der Hangneigung (nicht aus der
+    // Höhendifferenz zum letzten Schritt: kleine Stufen wie Straßenrand oder Curb würden das
+    // Auto sonst in die Luft katapultieren).
+    let gradX, gradZ;
+    if (g.road) {
+      const grade = this.roadGrade(pr.index);
+      gradX = grade * pr.tx; gradZ = grade * pr.tz;
+    } else {
+      [gradX, gradZ] = this.world.gradient(st.x, st.z, 1.5);
+      // Federung: steilere Flanken heben das Auto nicht stärker an als ~38°
+      const gl = Math.hypot(gradX, gradZ);
+      if (gl > 0.8) { gradX *= 0.8 / gl; gradZ *= 0.8 / gl; }
+    }
+    const groundVy = Math.max(-25, Math.min(25, gradX * st.vx + gradZ * st.vz));
     st.vy -= G * dt;
     st.y += st.vy * dt;
     if (air) {
@@ -227,7 +252,7 @@ export class CarPhysics {
       st.y = g.y;
       st.vy = groundVy;
     } else if (st.y - g.y > CONTACT_TOL) {
-      // Boden fällt schneller weg => abheben (Kuppe, Sprunghügel)
+      // Boden fällt schneller weg => abheben (Kuppe, Uferkante)
       st.airborne = true;
       st.airTime = dt;
       st.jumpFrom = { x: st.x, z: st.z, s: st.s };
@@ -237,14 +262,8 @@ export class CarPhysics {
     // Untergrund & Hangneigung für den nächsten Schritt
     st.surface = st.airborne ? 'air' : g.surface;
     st.onRoad = g.road && !st.airborne;
-    if (g.road) {
-      st.slopeAlong = this.roadGrade(pr.index) * (fx * pr.tx + fz * pr.tz);
-      st.slopeSide = 0;
-    } else {
-      const [gx, gz] = this.world.gradient(st.x, st.z, 1.5);
-      st.slopeAlong = gx * fx + gz * fz;
-      st.slopeSide = gx * sx + gz * sz;
-    }
+    st.slopeAlong = gradX * fx + gradZ * fz;
+    st.slopeSide = g.road ? 0 : gradX * sx + gradZ * sz;
     // Wasser: Auto versinkt => Rücksetzen übernimmt das Spiel
     st.inWater = !st.airborne && st.y < WATER_LEVEL + 0.25 && g.surface === 'water'
       || st.y < WATER_LEVEL - 0.4;
@@ -265,7 +284,7 @@ export class CarPhysics {
 
     const v = Math.hypot(st.vx, st.vz);
     st.bump = st.surface === 'curb' ? Math.sin(performance.now() * 0.09) * 0.02 * Math.min(1, v / 10)
-      : st.surface === 'grass' || st.surface === 'dirt' ? (Math.random() - 0.5) * 0.035 * Math.min(1, v / 15) : 0;
+      : st.surface === 'grass' ? (Math.random() - 0.5) * 0.035 * Math.min(1, v / 15) : 0;
 
     // Falsche Richtung? (nur auf der Straße sinnvoll)
     const dirDot = fx * pr.tx + fz * pr.tz;
